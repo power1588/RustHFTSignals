@@ -1,6 +1,10 @@
-# HFT Signal Generation System
+# RustHFTSignals - 高频交易信号生成系统
 
-一个基于 Rust 的高频交易信号生成系统，专门设计用于处理加密货币市场数据并生成交易信号。
+[![Rust](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org)
+[![Docker](https://img.shields.io/badge/docker-20.0+-blue.svg)](https://www.docker.com)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+基于 Rust 的高性能高频交易信号生成系统，支持实时数据处理、多种因子计算和容器化部署。
 
 ## 🚀 核心特性
 
