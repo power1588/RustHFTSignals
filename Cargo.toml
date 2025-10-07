@@ -1,0 +1,148 @@
+[package]
+name = "hft_data_processor"
+version = "0.1.0"
+edition = "2021"
+authors = ["HFT Team <hft@example.com>"]
+description = "High-frequency trading data processor with signal generation"
+license = "MIT"
+repository = "https://github.com/example/hft-data-processor"
+
+[[bin]]
+name = "hft_data_processor"
+path = "src/main.rs"
+
+[dependencies]
+# Async runtime
+tokio = { version = "1.35", features = ["full"] }
+futures = "0.3"
+
+# Web and networking
+reqwest = { version = "0.11", features = ["json", "rustls-tls"] }
+native-tls = "0.2.12"
+tokio-tungstenite = { version = "0.23.1", features = ["native-tls"] }
+hyper = "0.14"
+http = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+bincode = "1.3"
+rmp-serde = "1.1"
+flate2 = "1.0"
+
+serde_yaml = "0.9"
+
+# Configuration
+config = "0.13"
+clap = { version = "4.4", features = ["derive"] }
+
+# Error handling
+thiserror = "1.0"
+anyhow = "1.0"
+
+# Logging and tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "time"] }
+tracing-appender = "0.2"
+
+# Validation
+validator = { version = "0.16", features = ["derive"] }
+
+# Redis
+redis = { version = "0.24", features = ["tokio-comp", "connection-manager"] }
+deadpool-redis = "0.14"
+
+# Math and statistics
+statrs = "0.16"
+nalgebra = "0.32"
+num-traits = "0.2"
+
+# Time handling
+chrono = { version = "0.4", features = ["serde"] }
+time = "0.3"
+
+# Metrics and monitoring
+prometheus = "0.13"
+metrics = "0.21"
+metrics-exporter-prometheus = "0.12"
+
+# Async utilities
+async-trait = "0.1"
+dashmap = "5.5"
+crossbeam = "0.8"
+futures-util = "0.3"
+rayon = "1.8"
+
+# UUID generation
+uuid = { version = "1.6", features = ["v4", "serde"] }
+
+# URL parsing
+url = "2.5"
+csv = "1.3.1"
+trust-dns-resolver = { version = "0.23", features = ["tokio-runtime"] }
+influxdb2 = "0.3.0"
+log = "0.4"
+env_logger = "0.10"
+
+[[example]]
+name = "ofi_demo"
+path = "examples/ofi_demo.rs"
+
+[[example]]
+name = "real_market_test"
+path = "examples/real_market_test.rs"
+
+[[example]]
+name = "backtest_demo"
+path = "examples/backtest_demo.rs"
+
+[[example]]
+name = "real_time_trading_demo"
+path = "examples/real_time_trading_demo.rs"
+
+[[example]]
+name = "binance_live_signals"
+path = "examples/binance_live_signals.rs"
+
+[[example]]
+name = "enhanced_live_signals"
+path = "examples/enhanced_live_signals.rs"
+
+[[example]]
+name = "binance_realtime_factors"
+path = "examples/binance_realtime_factors.rs"
+
+[[example]]
+name = "dynamic_vpin_demo"
+path = "examples/dynamic_vpin_demo.rs"
+
+[[example]]
+name = "vpin_debug"
+path = "examples/vpin_debug.rs"
+
+[[example]]
+name = "vpin_analysis"
+path = "examples/vpin_analysis.rs"
+
+[[example]]
+name = "vpin_optimized"
+path = "examples/vpin_optimized.rs"
+
+[[example]]
+name = "comprehensive_factors_demo"
+path = "examples/comprehensive_factors_demo.rs"
+
+[dev-dependencies]
+tokio-test = "0.4"
+criterion = { version = "0.5", features = ["html_reports"] }
+mockall = "0.12"
+proptest = "1.4"
+pretty_assertions = "1.4"
+tempfile = "3.8"
+
+
+
+[[bench]]
+name = "performance_benchmark"
+harness = false

@@ -1,0 +1,14 @@
+# HFT Signal Generation System Configuration
+
+exchange:
+  name: "binance"
+  rest_api_base_url: "https://api.binance.com"
+  websocket_base_url: "wss://stream.binance.com:9443"
+  subscriptions:
+    - symbol: "BTCUSDT"
+      streams: ["trade", "depth"]
+    - symbol: "ETHUSDT"
+      streams: ["trade", "depth"]
+
+monitoring:
+  log_level: "info"
