@@ -1,0 +1,115 @@
+version: '3.8'
+
+services:
+  # InfluxDB 时序数据库
+  influxdb:
+    image: influxdb:2.7
+    container_name: hft_influxdb
+    restart: unless-stopped
+    ports:
+      - "8086:8086"
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=hft_admin_password
+      - DOCKER_INFLUXDB_INIT_ORG=hft-org
+      - DOCKER_INFLUXDB_INIT_BUCKET=hft-bucket
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=hft-super-secret-auth-token
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+      - influxdb_config:/etc/influxdb2
+    networks:
+      - hft_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8086/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # Redis 消息队列和缓存
+  redis:
+    image: redis:7-alpine
+    container_name: hft_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --requirepass hft_redis_password
+    volumes:
+      - redis_data:/data
+    networks:
+      - hft_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+  # HFT 信号生成应用
+  hft_signals:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: hft_signals_app
+    restart: unless-stopped
+    depends_on:
+      influxdb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      - RUST_LOG=info
+      - RUST_BACKTRACE=1
+      - INFLUXDB_URL=http://influxdb:8086
+      - INFLUXDB_ORG=hft-org
+      - INFLUXDB_BUCKET=hft-bucket
+      - INFLUXDB_TOKEN=hft-super-secret-auth-token
+      - REDIS_URL=redis://hft_redis_password@redis:6379
+      - BINANCE_SYMBOL=BTCUSDT
+      - OUTPUT_INTERVAL=1
+    networks:
+      - hft_network
+    volumes:
+      - ./config:/app/config:ro
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "hft_signals"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Redis 订阅者示例（可选）
+  redis_subscriber:
+    build:
+      context: .
+      dockerfile: Dockerfile.subscriber
+    container_name: hft_redis_subscriber
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      hft_signals:
+        condition: service_started
+    environment:
+      - RUST_LOG=info
+      - REDIS_URL=redis://hft_redis_password@redis:6379
+    networks:
+      - hft_network
+    profiles:
+      - subscriber
+
+networks:
+  hft_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  influxdb_data:
+    driver: local
+  influxdb_config:
+    driver: local
+  redis_data:
+    driver: local
