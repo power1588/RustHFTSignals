@@ -1,1 +1,50 @@
-/target
+# Rust 编译输出
+/target/
+**/*.rs.bk
+*.pdb
+
+# IDE 文件
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 操作系统文件
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# 日志文件
+*.log
+
+# 环境变量文件
+.env
+.env.local
+.env.*.local
+
+# InfluxDB 数据
+influxdb_data/
+
+# 临时文件
+*.tmp
+*.temp
+
+# 备份文件
+*.bak
+*.backup
+
+# 测试覆盖率报告
+tarpaulin-report.html
+cobertura.xml
+
+# 性能分析文件
+*.prof
+perf.data*
+
+# Docker 相关
+docker-compose.override.yml
