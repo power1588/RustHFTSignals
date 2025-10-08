@@ -25,8 +25,10 @@ pub struct PriceImpactCalculator {
     window_size: usize,
     /// 价格历史（用于基准价格计算）
     price_history: VecDeque<PricePoint>,
-    /// 冲击衰减参数
-    decay_factor: f64,
+    /// Kyle's Lambda参数（用于永久冲击计算）
+    kyle_lambda: f64,
+    /// 最小交易数量
+    min_trades: usize,
 }
 
 /// 交易记录
@@ -95,13 +97,14 @@ impl PriceImpactCalculator {
     /// 
     /// # Arguments
     /// * `window_size` - 历史数据窗口大小
-    /// * `decay_factor` - 冲击衰减因子 (0-1)
-    pub fn new(window_size: usize, decay_factor: f64) -> Self {
+    /// * `_decay_factor` - 冲击衰减因子 (0-1)
+    pub fn new(window_size: usize, _decay_factor: f64) -> Self {
         Self {
             trades: VecDeque::with_capacity(window_size + 10),
             window_size,
             price_history: VecDeque::with_capacity(window_size * 2),
-            decay_factor: decay_factor.clamp(0.0, 1.0),
+            kyle_lambda: 0.001, // 默认Kyle's Lambda值
+            min_trades: 10,
         }
     }
 
@@ -138,6 +141,10 @@ impl PriceImpactCalculator {
     }
 
     /// 计算临时价格冲击 (修正版)
+    /// 计算临时价格冲击（重新设计）
+    /// 
+    /// 基于 Almgren & Chriss (2000) 和 Hasbrouck (2009) 的市场冲击模型
+    /// 临时冲击 = α * (V/ADV)^β，其中 V 是交易量，ADV 是平均日成交量
     pub fn calculate_temporary_impact(&self, period_seconds: i64) -> Option<f64> {
         if self.trades.len() < 10 {
             return None;
@@ -155,39 +162,55 @@ impl PriceImpactCalculator {
             return None;
         }
 
-        // 计算价格变化率而不是绝对波动率
+        // 计算平均交易规模和价格变化
+        let total_volume: f64 = recent_trades.iter().map(|t| t.volume).sum();
+        let avg_trade_size = total_volume / recent_trades.len() as f64;
+        
+        // 估算平均日成交量（基于当前观察到的交易频率）
+        let trades_per_second = recent_trades.len() as f64 / period_seconds as f64;
+        let estimated_daily_volume = trades_per_second * 86400.0 * avg_trade_size; // 24小时
+        
+        // 计算价格变化（使用更稳健的方法）
         let prices: Vec<f64> = recent_trades.iter().map(|t| t.price).collect();
-        if prices.len() < 2 {
-            return None;
-        }
-
-        // 使用更稳健的波动率计算方式，抵抗噪音
-        let max_price = prices.iter().fold(f64::MIN, |a, &b| a.max(b));
-        let min_price = prices.iter().fold(f64::MAX, |a, &b| a.min(b));
-        let mean_price = prices.iter().sum::<f64>() / prices.len() as f64;
-
-        let price_volatility = if mean_price > 0.0 {
-            (max_price - min_price) / mean_price
+        let first_price = prices.first().unwrap();
+        let last_price = prices.last().unwrap();
+        
+        // 计算对数收益率（更适合价格冲击分析）
+        let log_return = if *first_price > 0.0 && *last_price > 0.0 {
+            (*last_price / *first_price).ln()
         } else {
             0.0
         };
-
-        // 计算总成交量
-        let total_volume = recent_trades.iter().map(|t| t.volume).sum::<f64>();
-
-        // 修正的临时冲击计算：价格波动率 / 成交量的平方根
-        if total_volume > 0.0 {
-            let volume_impact_factor = total_volume.sqrt();
-            let impact = (price_volatility / volume_impact_factor.max(1.0)) * 10000.0; // 转换为基点
-            Some(impact.min(1000.0)) // 限制最大值为1000基点
+        
+        // 计算成交量相对规模
+        let volume_ratio = if estimated_daily_volume > 0.0 {
+            total_volume / estimated_daily_volume
         } else {
-            None
-        }
+            0.001 // 默认很小的比例
+        };
+        
+        // 使用市场冲击的幂律模型：Impact = α * (V/ADV)^β
+        // α = 基础冲击系数，β = 冲击弹性（通常在0.5-0.6之间）
+        let alpha = 0.1; // 基础冲击系数（可调参数）
+        let beta = 0.5;  // 冲击弹性
+        
+        let theoretical_impact = alpha * volume_ratio.powf(beta);
+        
+        // 结合实际观察到的价格变化
+        let observed_impact = log_return.abs();
+        
+        // 加权平均：70%理论模型 + 30%实际观察
+        let combined_impact = 0.7 * theoretical_impact + 0.3 * observed_impact;
+        
+        // 转换为基点并应用合理的范围限制
+        let impact_bps = combined_impact * 10000.0;
+        Some(impact_bps.max(0.1).min(50.0)) // 限制在0.1-50基点之间
     }
 
-    /// 计算永久价格冲击
+    /// 计算永久价格冲击（重新设计）
     /// 
-    /// 永久冲击基于价格趋势和交易方向的相关性
+    /// 基于 Kyle (1985) 模型和信息驱动的价格发现理论
+    /// 永久冲击反映交易中包含的信息内容对价格的持久影响
     pub fn calculate_permanent_impact(&self, period_seconds: i64) -> Option<f64> {
         if self.trades.len() < 20 {
             return None;
@@ -205,39 +228,75 @@ impl PriceImpactCalculator {
             return None;
         }
 
-        // 计算对数收益率
-        let first_price = recent_trades.first()?.price;
-        let last_price = recent_trades.last()?.price;
-        let log_return = if first_price > 0.0 && last_price > 0.0 {
-            (last_price / first_price).ln()
+        // 计算净订单流（买入量 - 卖出量）
+        let mut net_order_flow = 0.0;
+        let mut total_volume = 0.0;
+        
+        for trade in &recent_trades {
+            let signed_volume = if trade.is_buy { trade.volume } else { -trade.volume };
+            net_order_flow += signed_volume;
+            total_volume += trade.volume;
+        }
+        
+        // 计算订单流不平衡比例
+        let order_flow_imbalance = if total_volume > 0.0 {
+            net_order_flow / total_volume
         } else {
             0.0
         };
-
-        // 对收益率进行限制，防止异常值。30秒内5%的变动已经非常大。
-        const MAX_ABS_RETURN: f64 = 0.05; // 5%
-        let capped_log_return = log_return.max(-MAX_ABS_RETURN).min(MAX_ABS_RETURN);
-
-        // 计算净买入压力
-        let mut net_buy_volume = 0.0;
-        let mut total_volume = 0.0;
-
-        for trade in &recent_trades {
-            if trade.is_buy {
-                net_buy_volume += trade.volume;
-            } else {
-                net_buy_volume -= trade.volume;
-            }
-            total_volume += trade.volume;
+        
+        // 计算价格趋势（使用线性回归斜率）
+        let prices: Vec<f64> = recent_trades.iter().map(|t| t.price).collect();
+        let n = prices.len() as f64;
+        
+        if n < 3.0 {
+            return None;
         }
-
-        if total_volume > 0.0 {
-            let buy_pressure = net_buy_volume / total_volume;
-            // 永久冲击 = 价格变化 * 买入压力相关性
-            Some(capped_log_return * buy_pressure * 10000.0) // 转换为基点
+        
+        // 简单线性回归计算价格趋势
+        let x_mean = (n - 1.0) / 2.0; // 时间序列的中点
+        let y_mean = prices.iter().sum::<f64>() / n;
+        
+        let mut numerator = 0.0;
+        let mut denominator = 0.0;
+        
+        for (i, &price) in prices.iter().enumerate() {
+            let x_dev = i as f64 - x_mean;
+            let y_dev = price - y_mean;
+            numerator += x_dev * y_dev;
+            denominator += x_dev * x_dev;
+        }
+        
+        let price_trend = if denominator > 0.0 {
+            numerator / denominator
         } else {
-            None
-        }
+            0.0
+        };
+        
+        // 标准化价格趋势（相对于平均价格）
+        let normalized_trend = if y_mean > 0.0 {
+            price_trend / y_mean
+        } else {
+            0.0
+        };
+        
+        // Kyle's Lambda: 价格对订单流的敏感性
+        // 永久冲击 = λ * 订单流不平衡 * 价格趋势强度
+        let lambda = 0.05; // Kyle's lambda 参数（可调）
+        let trend_strength = normalized_trend.abs();
+        
+        // 信息内容估计：订单流不平衡与价格趋势的一致性
+        let information_content = if (order_flow_imbalance * normalized_trend) > 0.0 {
+            1.0 // 订单流与价格趋势一致，表明有信息内容
+        } else {
+            0.3 // 不一致，可能是噪音交易
+        };
+        
+        let permanent_impact = lambda * order_flow_imbalance.abs() * trend_strength * information_content;
+        
+        // 转换为基点并限制范围
+        let impact_bps = permanent_impact * 10000.0;
+        Some(impact_bps.max(0.0).min(20.0)) // 限制在0-20基点之间
     }
 
     /// 计算Kyle's Lambda (价格冲击系数)
@@ -299,7 +358,7 @@ impl PriceImpactCalculator {
     pub fn calculate_comprehensive_impact(&self, period_seconds: i64) -> Option<PriceImpactResult> {
         let temporary_impact = self.calculate_temporary_impact(period_seconds)?;
         let permanent_impact = self.calculate_permanent_impact(period_seconds)?;
-        let kyle_lambda = self.calculate_kyle_lambda(period_seconds).unwrap_or(0.0);
+        let _kyle_lambda = self.calculate_kyle_lambda(period_seconds).unwrap_or(0.0);
 
         let total_impact = temporary_impact + permanent_impact;
         

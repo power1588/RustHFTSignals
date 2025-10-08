@@ -1,7 +1,8 @@
 use hft_data_processor::factors::{
     CorrectedOFICalculator, VPINCalculator, PriceImpactCalculator, 
     LiquidityCalculator, OrderBookSlopeCalculator, MicrostructureNoiseCalculator,
-    FactorCalculator, ToxicityLevel, SlopeLevel, NoiseLevel, LiquidityLevel
+    OrderBookImbalanceCalculator, MomentumCalculator, LargeOrderCalculator,
+    FactorCalculator
 };
 use hft_data_processor::factors::vpin::DynamicBucketConfig;
 use hft_data_processor::factors::microstructure_noise::NoiseEstimationMethod;
@@ -9,7 +10,7 @@ use hft_data_processor::data::market::MarketData;
 
 use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use futures_util::{StreamExt, stream};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::{sleep, Duration, Instant};
 use chrono::{DateTime, Utc};
 use influxdb2::Client;
@@ -66,6 +67,12 @@ pub struct ComprehensiveFactorsSystem {
     slope_calculator: OrderBookSlopeCalculator,
     /// 微观结构噪音计算器
     noise_calculator: MicrostructureNoiseCalculator,
+    /// 订单簿深度不平衡计算器
+    imbalance_calculator: OrderBookImbalanceCalculator,
+    /// 价格动量计算器
+    momentum_calculator: MomentumCalculator,
+    /// 大单成交计算器
+    large_order_calculator: LargeOrderCalculator,
     /// 统计信息
     stats: SystemStats,
     /// 最后输出时间
@@ -126,7 +133,7 @@ impl ComprehensiveFactorsSystem {
             vpin_calculator: VPINCalculator::new(
                 vpin_config,
                 25,
-                hft_data_processor::factors::TradeClassificationMethod::TradeDirection
+                hft_data_processor::factors::vpin::TradeClassificationMethod::TradeDirection
             ),
             price_impact_calculator: PriceImpactCalculator::with_defaults(),
             liquidity_calculator: LiquidityCalculator::with_defaults(),
@@ -135,6 +142,9 @@ impl ComprehensiveFactorsSystem {
                 1000, 30000, 50, 100,
                 NoiseEstimationMethod::TwoScaleRealizedVariance
             ),
+            imbalance_calculator: OrderBookImbalanceCalculator::with_defaults(),
+            momentum_calculator: MomentumCalculator::with_defaults(),
+            large_order_calculator: LargeOrderCalculator::with_defaults(),
             stats: SystemStats::default(),
             last_output: None,
             output_interval,
@@ -189,6 +199,24 @@ impl ComprehensiveFactorsSystem {
         if let Ok(Some(factor_data)) = self.noise_calculator.calculate(&market_data).await {
             factors.insert("microstructure_noise".to_string(), factor_data.value);
             *self.stats.factor_success_counts.entry("microstructure_noise".to_string()).or_insert(0) += 1;
+        }
+
+        // 7. 订单簿深度不平衡
+        if let Ok(Some(factor_data)) = self.imbalance_calculator.calculate(&market_data).await {
+            factors.insert("order_book_imbalance".to_string(), factor_data.value);
+            *self.stats.factor_success_counts.entry("order_book_imbalance".to_string()).or_insert(0) += 1;
+        }
+
+        // 8. 价格动量（5秒、10秒）
+        if let Ok(Some(factor_data)) = self.momentum_calculator.calculate(&market_data).await {
+            factors.insert("momentum".to_string(), factor_data.value);
+            *self.stats.factor_success_counts.entry("momentum".to_string()).or_insert(0) += 1;
+        }
+
+        // 9. 大单成交分析
+        if let Ok(Some(factor_data)) = self.large_order_calculator.calculate(&market_data).await {
+            factors.insert("large_order".to_string(), factor_data.value);
+            *self.stats.factor_success_counts.entry("large_order".to_string()).or_insert(0) += 1;
         }
 
         // 更新最新因子值
@@ -270,8 +298,75 @@ impl ComprehensiveFactorsSystem {
         }
 
         if let Some(&impact_value) = self.stats.latest_factors.get("price_impact") {
-            let impact_bps = impact_value * 10000.0;
+            let impact_bps = impact_value; // 已经是基点单位
             println!("   ⚡ 价格冲击: {:.2} bps", impact_bps);
+        }
+
+        if let Some(&imbalance_value) = self.stats.latest_factors.get("order_book_imbalance") {
+            let imbalance_percentage = imbalance_value * 100.0;
+            let imbalance_level = if imbalance_value > 0.2 {
+                "🟢🟢 强买方压力"
+            } else if imbalance_value > 0.05 {
+                "🟢 轻微买方压力"
+            } else if imbalance_value > -0.05 {
+                "⚪ 平衡"
+            } else if imbalance_value > -0.2 {
+                "🔴 轻微卖方压力"
+            } else {
+                "🔴🔴 强卖方压力"
+            };
+            println!("   ⚖️ 订单簿不平衡: {:.1}% | {}", imbalance_percentage, imbalance_level);
+            
+            // 显示详细的多档位信息
+            let imbalance_stats = self.imbalance_calculator.get_statistics();
+            if let Some(ref metrics) = imbalance_stats.current_metrics {
+                println!("      📊 多档位详情: 1档:{:.1}% | 5档:{:.1}% | 10档:{:.1}% | 20档:{:.1}%",
+                         metrics.imbalance_1_level * 100.0,
+                         metrics.imbalance_5_level * 100.0,
+                         metrics.imbalance_10_level * 100.0,
+                         metrics.imbalance_20_level * 100.0);
+                println!("      🎯 不平衡强度: {:.1}% | 方向一致性: {:.1}% | 深度集中度: {:.1}%",
+                         metrics.imbalance_intensity * 100.0,
+                         metrics.direction_consistency * 100.0,
+                         metrics.depth_concentration * 100.0);
+            }
+        }
+
+        if let Some(&momentum_value) = self.stats.latest_factors.get("momentum") {
+            let momentum_stats = self.momentum_calculator.get_statistics();
+            let momentum_level = momentum_stats.momentum_level.map(|l| l.emoji()).unwrap_or("⚪");
+            let momentum_name = momentum_stats.momentum_level.map(|l| l.as_str()).unwrap_or("Neutral");
+            
+            println!("   📈 价格动量: {:.1}bps | {} {} | 数据点: {}", 
+                     momentum_value, momentum_level, momentum_name, momentum_stats.price_point_count);
+            
+            if let Some(ref metrics) = momentum_stats.current_metrics {
+                println!("      ⏱️ 动量详情: 1秒:{:.1}bps | 5秒:{:.1}bps | 10秒:{:.1}bps | 一致性:{:.2}",
+                         metrics.momentum_1s,
+                         metrics.momentum_5s,
+                         metrics.momentum_10s,
+                         metrics.direction_consistency);
+            }
+        }
+
+        if let Some(&large_order_value) = self.stats.latest_factors.get("large_order") {
+            let large_order_stats = self.large_order_calculator.get_statistics();
+            let large_order_level = large_order_stats.large_order_level.map(|l| l.emoji()).unwrap_or("⚪");
+            let large_order_name = large_order_stats.large_order_level.map(|l| l.as_str()).unwrap_or("Balanced");
+            
+            println!("   💰 大单成交: {:.1}% | {} {} | 交易数: {}", 
+                     large_order_value * 100.0, large_order_level, large_order_name, large_order_stats.trade_count);
+            
+            if let Some(ref metrics) = large_order_stats.current_metrics {
+                println!("      📊 大单详情: 大单买:{} 卖:{} | 特大单买:{} 卖:{} | 频率:{:.1}/s",
+                         metrics.large_buy_count,
+                         metrics.large_sell_count,
+                         metrics.mega_buy_count,
+                         metrics.mega_sell_count,
+                         metrics.large_order_frequency);
+                
+                println!("      💰 固定阈值: 小单:<1W$ | 中单:1W-10W$ | 大单:10W-50W$ | 特大单:>50W$ (固定阈值分类)");
+            }
         }
 
         println!();
@@ -393,9 +488,9 @@ impl ComprehensiveFactorsSystem {
         }
 
         if let Some(&impact_value) = self.stats.latest_factors.get("price_impact") {
-            let impact_bps = impact_value * 10000.0;
-            if impact_bps > 8.0 {
-                risk_factors.push("价格冲击较高，大单执行成本昂贵".to_string());
+            let impact_bps = impact_value; // 已经是基点单位
+            if impact_bps > 15.0 {
+                risk_factors.push("价格冲击过高，大单执行成本昂贵".to_string());
             } else if impact_bps < 3.0 {
                 positive_factors.push("价格冲击较低，交易执行成本合理".to_string());
             }
@@ -439,7 +534,7 @@ impl ComprehensiveFactorsSystem {
         let is_buyer_maker = data["m"].as_bool().unwrap_or(false);
         let timestamp_ms = data["T"].as_u64().unwrap_or(0);
         
-        let timestamp = DateTime::from_timestamp_millis(timestamp_ms as i64)
+        let _timestamp = DateTime::from_timestamp_millis(timestamp_ms as i64)
             .unwrap_or_else(|| Utc::now());
 
         Ok(MarketData::new_trade(

@@ -1,7 +1,8 @@
 use hft_data_processor::factors::{
     CorrectedOFICalculator, VPINCalculator, PriceImpactCalculator, 
     LiquidityCalculator, OrderBookSlopeCalculator, MicrostructureNoiseCalculator,
-    FactorCalculator, ToxicityLevel, SlopeLevel, NoiseLevel, LiquidityLevel
+    OrderBookImbalanceCalculator, FactorCalculator, ToxicityLevel, SlopeLevel, 
+    NoiseLevel, LiquidityLevel, ImbalanceLevel
 };
 use hft_data_processor::factors::vpin::DynamicBucketConfig;
 use hft_data_processor::factors::microstructure_noise::NoiseEstimationMethod;
@@ -36,6 +37,8 @@ pub struct ComprehensiveFactorsSystem {
     slope_calculator: OrderBookSlopeCalculator,
     /// 微观结构噪音计算器
     noise_calculator: MicrostructureNoiseCalculator,
+    /// 订单簿深度不平衡计算器
+    imbalance_calculator: OrderBookImbalanceCalculator,
     /// 统计信息
     stats: SystemStats,
     /// 最后输出时间
@@ -90,6 +93,7 @@ impl ComprehensiveFactorsSystem {
                 1000, 30000, 50, 100,
                 NoiseEstimationMethod::TwoScaleRealizedVariance
             ),
+            imbalance_calculator: OrderBookImbalanceCalculator::with_defaults(),
             stats: SystemStats::default(),
             last_output: None,
             output_interval,
@@ -143,6 +147,12 @@ impl ComprehensiveFactorsSystem {
         if let Ok(Some(factor_data)) = self.noise_calculator.calculate(&market_data).await {
             factors.insert("microstructure_noise".to_string(), factor_data.value);
             *self.stats.factor_success_counts.entry("microstructure_noise".to_string()).or_insert(0) += 1;
+        }
+
+        // 7. 订单簿深度不平衡
+        if let Ok(Some(factor_data)) = self.imbalance_calculator.calculate(&market_data).await {
+            factors.insert("order_book_imbalance".to_string(), factor_data.value);
+            *self.stats.factor_success_counts.entry("order_book_imbalance".to_string()).or_insert(0) += 1;
         }
 
         // 更新最新因子值
@@ -252,16 +262,35 @@ impl ComprehensiveFactorsSystem {
         // 3. 价格冲击
         if let Some(&impact_value) = self.stats.latest_factors.get("price_impact") {
             let impact_stats = self.price_impact_calculator.get_statistics();
-            let impact_bps = impact_value * 10000.0; // 转换为基点
-            let impact_level = if impact_bps > 10.0 {
-                "🔴 高冲击"
-            } else if impact_bps > 5.0 {
-                "🟡 中冲击"
+            let impact_bps = impact_value; // 已经是基点单位
+            
+            // 重新设计的价格冲击等级分类
+            let (impact_level, impact_emoji) = if impact_bps > 30.0 {
+                ("极高冲击", "🔴🔴🔴")
+            } else if impact_bps > 15.0 {
+                ("高冲击", "🔴🔴")
+            } else if impact_bps > 8.0 {
+                ("中等冲击", "🟡🟡")
+            } else if impact_bps > 3.0 {
+                ("轻微冲击", "🟡")
+            } else if impact_bps > 1.0 {
+                ("低冲击", "🟢")
             } else {
-                "💧 低冲击"
+                ("极低冲击", "🟢🟢")
             };
-            println!("   ⚡ 价格冲击: {:.2} bps | 级别: {} | 交易数: {}", 
-                     impact_bps, impact_level, impact_stats.trade_count);
+            
+            // 显示详细的冲击分析
+            if let Some(ref current_impact) = impact_stats.current_impact {
+                println!("   ⚡ 价格冲击: {:.2} bps | 级别: {} {} | 交易数: {}", 
+                         impact_bps, impact_emoji, impact_level, impact_stats.trade_count);
+                println!("      📊 冲击分解: 临时:{:.2} bps | 永久:{:.2} bps | 置信度:{:.1}%",
+                         current_impact.temporary_impact_bps,
+                         current_impact.permanent_impact_bps,
+                         current_impact.confidence * 100.0);
+            } else {
+                println!("   ⚡ 价格冲击: {:.2} bps | 级别: {} {} | 交易数: {}", 
+                         impact_bps, impact_emoji, impact_level, impact_stats.trade_count);
+            }
         } else {
             println!("   ⚡ 价格冲击: 分析中... (需要更多交易历史)");
         }
@@ -346,6 +375,46 @@ impl ComprehensiveFactorsSystem {
             println!("   🔊 微观结构噪音: 计算中... (需要更多价格观测)");
         }
 
+        // 7. 订单簿深度不平衡
+        if let Some(&imbalance_value) = self.stats.latest_factors.get("order_book_imbalance") {
+            let imbalance_stats = self.imbalance_calculator.get_statistics();
+            let imbalance_level = imbalance_stats.imbalance_level.unwrap_or(ImbalanceLevel::Balanced);
+            let imbalance_emoji = imbalance_level.emoji();
+            
+            let imbalance_percentage = imbalance_value * 100.0;
+            let imbalance_interpretation = match imbalance_level {
+                ImbalanceLevel::ExtremeBuyBias => "极度买方压力，价格上涨概率高",
+                ImbalanceLevel::StrongBuyBias => "强买方压力，倾向上涨",
+                ImbalanceLevel::MildBuyBias => "轻微买方压力",
+                ImbalanceLevel::Balanced => "买卖力量平衡",
+                ImbalanceLevel::MildSellBias => "轻微卖方压力",
+                ImbalanceLevel::StrongSellBias => "强卖方压力，倾向下跌",
+                ImbalanceLevel::ExtremeSellBias => "极度卖方压力，价格下跌概率高",
+            };
+            
+            // 显示多档位不平衡详情
+            if let Some(ref metrics) = imbalance_stats.current_metrics {
+                println!("   ⚖️ 订单簿不平衡: {:.1}% | 等级: {} {} | 快照数: {} | {}", 
+                         imbalance_percentage, imbalance_emoji, imbalance_level.as_str(), 
+                         imbalance_stats.snapshot_count, imbalance_interpretation);
+                println!("      📊 多档位详情: 1档:{:.1}% | 5档:{:.1}% | 10档:{:.1}% | 20档:{:.1}%",
+                         metrics.imbalance_1_level * 100.0,
+                         metrics.imbalance_5_level * 100.0,
+                         metrics.imbalance_10_level * 100.0,
+                         metrics.imbalance_20_level * 100.0);
+                println!("      🎯 不平衡强度: {:.1}% | 方向一致性: {:.1}% | 深度集中度: {:.1}%",
+                         metrics.imbalance_intensity * 100.0,
+                         metrics.direction_consistency * 100.0,
+                         metrics.depth_concentration * 100.0);
+            } else {
+                println!("   ⚖️ 订单簿不平衡: {:.1}% | 等级: {} {} | 快照数: {} | {}", 
+                         imbalance_percentage, imbalance_emoji, imbalance_level.as_str(), 
+                         imbalance_stats.snapshot_count, imbalance_interpretation);
+            }
+        } else {
+            println!("   ⚖️ 订单簿不平衡: 计算中... (需要更多订单簿数据)");
+        }
+
         println!();
 
         // 因子计算统计
@@ -357,6 +426,7 @@ impl ComprehensiveFactorsSystem {
             ("liquidity", "流动性"),
             ("order_book_slope", "订单簿斜率"),
             ("microstructure_noise", "微观结构噪音"),
+            ("order_book_imbalance", "订单簿不平衡"),
         ];
 
         for (key, display_name) in factor_names {
@@ -430,6 +500,7 @@ impl ComprehensiveFactorsSystem {
             "liquidity" => "💧",
             "order_book_slope" => "📈",
             "microstructure_noise" => "🔊",
+            "order_book_imbalance" => "⚖️",
             _ => "📋",
         }
     }
@@ -456,9 +527,9 @@ impl ComprehensiveFactorsSystem {
         }
 
         if let Some(&impact_value) = self.stats.latest_factors.get("price_impact") {
-            let impact_bps = impact_value * 10000.0;
-            if impact_bps > 8.0 {
-                risk_factors.push("价格冲击较高，大单执行成本昂贵");
+            let impact_bps = impact_value; // 已经是基点单位
+            if impact_bps > 15.0 {
+                risk_factors.push("价格冲击过高，大单执行成本昂贵");
             } else if impact_bps < 3.0 {
                 positive_factors.push("价格冲击较低，交易执行成本合理");
             }

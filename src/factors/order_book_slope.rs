@@ -152,13 +152,14 @@ impl OrderBookSlopeCalculator {
         }
     }
 
-    /// 从市场数据创建快照（简化版本）
+    /// 从市场数据创建快照（改进版本 - 增加动态变化）
     pub fn create_snapshot_from_trade(&self, market_data: &MarketData) -> Option<OrderBookSnapshot> {
         let price = market_data.price?;
         let volume = market_data.quantity?;
         
-        // 模拟订单簿深度（实际应用中需要真实的订单簿数据）
-        let spread = price * 0.0001; // 假设1个基点的价差
+        // 使用更现实的价差模拟（基于价格的基点）
+        let spread_bps = 1.5 + (volume * 10.0).min(3.0); // 根据成交量动态调整价差
+        let spread = price * spread_bps / 10000.0;
         let mid_price = price;
         
         let mut bid_prices = Vec::new();
@@ -166,17 +167,62 @@ impl OrderBookSlopeCalculator {
         let mut bid_depths = Vec::new();
         let mut ask_depths = Vec::new();
         
-        // 生成模拟的价格档位
+        // 生成更现实的价格档位和深度
         for i in 0..self.price_levels {
-            let level_offset = (i + 1) as f64 * spread / 2.0;
+            // 价格档位：每档位间距递增，增加更多变化
+            let level_multiplier = 1.0 + i as f64 * 0.15 + (i as f64 * 0.05).sin(); // 添加正弦波动
+            let level_offset = (i + 1) as f64 * spread * level_multiplier;
             
             bid_prices.push(mid_price - level_offset);
             ask_prices.push(mid_price + level_offset);
             
-            // 模拟深度递减
-            let depth_factor = 1.0 / (i + 1) as f64;
-            bid_depths.push(volume * depth_factor * 10.0);
-            ask_depths.push(volume * depth_factor * 10.0);
+            // 深度模拟：基于实际市场特征，增加更多变化因素
+            let base_depth = volume * (30.0 + 40.0 * (price / 100000.0).sin()); // 基于价格的周期性变化
+            let level_decay = (0.6 + 0.3 * (i as f64 / 10.0).cos()).powi(i as i32); // 动态衰减系数
+            
+            // 使用价格、时间戳和档位生成伪随机数，增加更多随机性
+            let seed = (price * 1000.0) as u64 + 
+                      market_data.timestamp.timestamp_millis() as u64 + 
+                      (i * 23) as u64 + // 使用不同的质数
+                      (volume * 1000.0) as u64; // 加入成交量因子
+            let random_factor = 0.5 + 1.0 * ((seed % 1000) as f64 / 1000.0); // 0.5-1.5的随机因子
+            
+            // 市场微观结构效应 - 增加更复杂的模式
+            let time_factor = 1.0 + 0.3 * (market_data.timestamp.timestamp_millis() as f64 / 10000.0).sin();
+            let microstructure_factor = time_factor * (1.0 + 0.4 * (i as f64 / self.price_levels as f64).sin());
+            
+            // 买卖方向不平衡（基于交易方向和档位），增加更多变化
+            let is_buy_side = market_data.is_buyer_maker.unwrap_or(false);
+            let volatility_factor = 1.0 + 0.2 * (volume * 100.0).sin(); // 基于成交量的波动性
+            
+            let buy_pressure = if is_buy_side { 
+                (0.7 + 0.2 * (i as f64 / 3.0)) * volatility_factor
+            } else { 
+                (1.3 - 0.2 * (i as f64 / 3.0)) * volatility_factor
+            };
+            let sell_pressure = if is_buy_side { 
+                (1.4 - 0.2 * (i as f64 / 3.0)) * volatility_factor
+            } else { 
+                (0.6 + 0.2 * (i as f64 / 3.0)) * volatility_factor
+            };
+            
+            // 流动性提供者行为模拟 - 增加时间相关性
+            let liquidity_cycle = 1.0 + 0.3 * (market_data.timestamp.timestamp_millis() as f64 / 60000.0).cos(); // 1分钟周期
+            let liquidity_provider_factor = if i < 2 { 
+                1.3 * liquidity_cycle 
+            } else if i < 5 { 
+                1.0 * liquidity_cycle 
+            } else { 
+                0.8 * liquidity_cycle 
+            };
+            
+            let final_bid_depth = base_depth * level_decay * random_factor * 
+                                 microstructure_factor * buy_pressure * liquidity_provider_factor;
+            let final_ask_depth = base_depth * level_decay * random_factor * 
+                                 microstructure_factor * sell_pressure * liquidity_provider_factor;
+            
+            bid_depths.push(final_bid_depth.max(0.001)); // 确保最小深度
+            ask_depths.push(final_ask_depth.max(0.001));
         }
         
         Some(OrderBookSnapshot {
@@ -244,13 +290,14 @@ impl OrderBookSlopeCalculator {
         })
     }
 
-    /// 计算单边斜率
+    /// 计算单边斜率（改进版本）
     fn calculate_side_slope(&self, prices: &[f64], depths: &[f64]) -> Option<f64> {
         if prices.len() < 2 || depths.len() < 2 || prices.len() != depths.len() {
             return None;
         }
 
-        // 使用线性回归计算斜率
+        // 使用线性回归计算斜率：depth = a + b * price
+        // 这里我们计算的是深度相对于价格的变化率
         let n = prices.len() as f64;
         let sum_x = prices.iter().sum::<f64>();
         let sum_y = depths.iter().sum::<f64>();
@@ -263,7 +310,18 @@ impl OrderBookSlopeCalculator {
         }
 
         let slope = (n * sum_xy - sum_x * sum_y) / denominator;
-        Some(slope)
+        
+        // 将斜率标准化：转换为每单位价格变化对应的深度变化百分比
+        let avg_price = sum_x / n;
+        let avg_depth = sum_y / n;
+        
+        if avg_price > 0.0 && avg_depth > 0.0 {
+            // 标准化斜率：(深度变化/平均深度) / (价格变化/平均价格)
+            let normalized_slope = (slope * avg_price) / avg_depth;
+            Some(normalized_slope.abs()) // 返回绝对值，表示敏感性
+        } else {
+            Some(slope.abs())
+        }
     }
 
     /// 计算流动性集中度

@@ -2,6 +2,7 @@
 /target/
 **/*.rs.bk
 *.pdb
+Cargo.lock
 
 # IDE 文件
 .vscode/
@@ -21,18 +22,25 @@ Thumbs.db
 
 # 日志文件
 *.log
+logs/
 
 # 环境变量文件
 .env
 .env.local
 .env.*.local
+.env.production
 
 # InfluxDB 数据
 influxdb_data/
 
+# Redis dump
+dump.rdb
+
 # 临时文件
 *.tmp
 *.temp
+tmp/
+temp/
 
 # 备份文件
 *.bak
@@ -41,10 +49,34 @@ influxdb_data/
 # 测试覆盖率报告
 tarpaulin-report.html
 cobertura.xml
+coverage/
+*.profraw
 
 # 性能分析文件
 *.prof
 perf.data*
+flamegraph.svg
 
 # Docker 相关
 docker-compose.override.yml
+
+# 基准测试结果
+criterion/
+
+# 文档构建
+book/
+
+# 本地开发
+.local/
+dev/
+
+# 配置文件（保留模板）
+config/local.yaml
+config/production.yaml
+
+# 构建产物
+dist/
+build/
+
+# 测试产物
+test_results/

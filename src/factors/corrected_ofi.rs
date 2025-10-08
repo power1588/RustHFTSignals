@@ -3,9 +3,9 @@ use crate::data::factor::FactorData;
 use crate::infrastructure::error::HftResult;
 use super::FactorCalculator;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Utc, Duration as ChronoDuration};
 use std::collections::VecDeque;
-use uuid::Uuid;
+use serde::{Serialize, Deserialize};
 
 /// 修正版订单流不平衡(OFI)计算器
 /// 

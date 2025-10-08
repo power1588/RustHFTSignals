@@ -84,7 +84,6 @@ trust-dns-resolver = { version = "0.23", features = ["tokio-runtime"] }
 influxdb2 = "0.3.0"
 log = "0.4"
 env_logger = "0.10"
-redis = { version = "0.24", features = ["tokio-comp", "connection-manager"] }
 
 [[example]]
 name = "ofi_demo"
@@ -134,6 +133,10 @@ path = "examples/vpin_optimized.rs"
 name = "comprehensive_factors_demo"
 path = "examples/comprehensive_factors_demo.rs"
 
+[[example]]
+name = "comprehensive_factors_demo_containerized"
+path = "examples/comprehensive_factors_demo_containerized.rs"
+
 [dev-dependencies]
 tokio-test = "0.4"
 criterion = { version = "0.5", features = ["html_reports"] }
@@ -146,4 +149,5 @@ tempfile = "3.8"
 
 [[bench]]
 name = "performance_benchmark"
+path = "benches/performance_benchmark.rs"
 harness = false

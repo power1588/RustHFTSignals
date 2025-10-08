@@ -5,6 +5,7 @@ pub mod vpin;
 pub mod price_impact;
 pub mod liquidity;
 pub mod order_book_slope;
+pub mod order_book_imbalance;
 pub mod microstructure_noise;
 
 use crate::data::market::MarketData;
@@ -29,12 +30,21 @@ pub trait FactorCalculator: Send + Sync {
     async fn calculate(&mut self, data: &MarketData) -> HftResult<Option<FactorData>>;
 }
 
-// 重新导出主要的因子计算器
-pub use corrected_ofi::{CorrectedOFICalculator, BookSnapshot, OFIStatistics};
-pub use vpin::{VPINCalculator, VolumeBucket, VPINStatistics, ToxicityLevel, TradeClassificationMethod};
-pub use price_impact::{PriceImpactCalculator, PriceImpactResult, PriceImpactStatistics, TradeRecord as PriceTradeRecord};
-pub use liquidity::{LiquidityCalculator, LiquidityMetrics, LiquidityLevel, LiquidityStatistics, TradeRecord as LiquidityTradeRecord};
-pub use order_book_slope::{OrderBookSlopeCalculator, SlopeMetrics, SlopeLevel, OrderBookSlopeStatistics, OrderBookSnapshot};
-pub use microstructure_noise::{MicrostructureNoiseCalculator, NoiseMetrics, NoiseLevel, MicrostructureNoiseStatistics, NoiseEstimationMethod};
+pub mod momentum;
+pub mod large_order;
+
+// 重新导出主要类型
 pub use ofi::OrderFlowImbalanceCalculator;
-pub use zscore::{ZScoreCalculator, ZScoreConfig, ZScoreResult};
+pub use corrected_ofi::CorrectedOFICalculator;
+pub use vpin::{VPINCalculator, ToxicityLevel, VPINStatistics};
+pub use price_impact::{PriceImpactCalculator, PriceImpactStatistics};
+pub use liquidity::{LiquidityCalculator, LiquidityLevel, LiquidityStatistics};
+pub use order_book_slope::{OrderBookSlopeCalculator, SlopeLevel, OrderBookSlopeStatistics};
+pub use microstructure_noise::{MicrostructureNoiseCalculator, NoiseLevel, MicrostructureNoiseStatistics};
+pub use order_book_imbalance::{
+    OrderBookImbalanceCalculator, ImbalanceMetrics, ImbalanceLevel, 
+    OrderBookImbalanceStatistics, ImbalanceSnapshot
+};
+pub use momentum::{MomentumCalculator, MomentumLevel, MomentumMetrics, MomentumStatistics};
+pub use large_order::{LargeOrderCalculator, LargeOrderLevel, LargeOrderMetrics, LargeOrderStatistics, OrderType};
+pub use zscore::{ZScoreCalculator, ZScoreConfig};

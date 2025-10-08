@@ -1,9 +1,8 @@
 use crate::data::factor::FactorData;
-use crate::data::market::{DataType, MarketData};
+use crate::data::market::MarketData;
 use crate::factors::FactorCalculator;
 use crate::infrastructure::error::{HftError, HftResult};
 use async_trait::async_trait;
-use chrono::Utc;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 

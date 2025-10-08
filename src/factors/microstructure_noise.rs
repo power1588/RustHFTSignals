@@ -331,7 +331,7 @@ impl MicrostructureNoiseCalculator {
     }
 
     /// 构建噪音指标
-    fn build_noise_metrics(&self, noise_variance: f64, signal_variance: f64, returns: &[f64]) -> Option<NoiseMetrics> {
+    fn build_noise_metrics(&self, noise_variance: f64, signal_variance: f64, _returns: &[f64]) -> Option<NoiseMetrics> {
         let total_variance = noise_variance + signal_variance;
         let noise_ratio = if total_variance > 0.0 {
             noise_variance / total_variance

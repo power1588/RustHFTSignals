@@ -1,10 +1,10 @@
-# RustHFTSignals - 高频交易信号生成系统
+# 🚀 Rust高频交易信号处理系统 (RustHFTSignals)
 
-[![Rust](https://img.shields.io/badge/rust-1.75+-orange.svg)](https://www.rust-lang.org)
-[![Docker](https://img.shields.io/badge/docker-20.0+-blue.svg)](https://www.docker.com)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-1.82+-orange.svg)](https://www.rust-lang.org)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Docker](https://img.shields.io/badge/docker-supported-blue.svg)](docker-compose.yml)
 
-基于 Rust 的高性能高频交易信号生成系统，支持实时数据处理、多种因子计算和容器化部署。
+一个基于Rust构建的高性能、低延迟高频交易信号处理系统，专为加密货币市场设计。系统实现了9个核心高频因子，支持实时数据处理、Redis消息发布和InfluxDB数据持久化。
 
 ## 🚀 核心特性
 

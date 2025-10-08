@@ -285,7 +285,7 @@ impl VPINCalculator {
     }
 
     /// 完成当前桶并创建新桶
-    fn finalize_current_bucket(&mut self, overflow_volume: f64, is_buy: bool, timestamp: DateTime<Utc>) {
+    fn finalize_current_bucket(&mut self, _overflow_volume: f64, is_buy: bool, timestamp: DateTime<Utc>) {
         // 计算溢出部分
         let overflow = self.current_bucket.total_volume - self.current_bucket.target_volume;
         
@@ -327,6 +327,7 @@ impl VPINCalculator {
     /// 计算VPIN值
     /// 
     /// VPIN = Σ|V^B - V^S| / Σ(V^B + V^S)
+    /// 计算 VPIN 毒性指标
     pub fn calculate_vpin(&self) -> Option<f64> {
         if self.volume_buckets.len() < self.num_buckets / 2 {
             return None;
@@ -336,11 +337,15 @@ impl VPINCalculator {
         let mut total_volume = 0.0;
 
         for bucket in &self.volume_buckets {
-            total_imbalance += bucket.volume_imbalance();
+            // 计算每个桶的绝对不平衡量
+            let bucket_imbalance = (bucket.buy_volume - bucket.sell_volume).abs();
+            total_imbalance += bucket_imbalance;
             total_volume += bucket.total_volume;
         }
 
         if total_volume > 0.0 {
+            // VPIN = 总绝对不平衡量 / 总成交量
+            // 这个值表示知情交易的概率，范围在 [0, 1] 之间
             Some(total_imbalance / total_volume)
         } else {
             None
