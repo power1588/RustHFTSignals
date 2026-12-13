@@ -33,6 +33,14 @@ pub trait FactorCalculator: Send + Sync {
 pub mod momentum;
 pub mod large_order;
 
+// 信号库 v2（TICKET-2~7，feat/signal-library-v2）
+pub mod microprice;
+pub mod book_imbalance_ml;
+pub mod taker_imbalance;
+pub mod vwap_spread;
+pub mod spread_state;
+pub mod trade_intensity;
+
 // 重新导出主要类型
 pub use ofi::OrderFlowImbalanceCalculator;
 pub use corrected_ofi::CorrectedOFICalculator;
@@ -48,3 +56,9 @@ pub use order_book_imbalance::{
 pub use momentum::{MomentumCalculator, MomentumLevel, MomentumMetrics, MomentumStatistics};
 pub use large_order::{LargeOrderCalculator, LargeOrderLevel, LargeOrderMetrics, LargeOrderStatistics, OrderType};
 pub use zscore::{ZScoreCalculator, ZScoreConfig};
+pub use microprice::MicroPriceCalculator;
+pub use book_imbalance_ml::MultiLevelBookImbalance;
+pub use taker_imbalance::TakerImbalanceCalculator;
+pub use vwap_spread::VwapSpreadCalculator;
+pub use spread_state::SpreadStateCalculator;
+pub use trade_intensity::TradeIntensityCalculator;

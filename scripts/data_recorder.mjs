@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+/**
+ * TICKET-0 数据采集器（Node 实现）
+ *
+ * 背景：本机网络对 tokio-tungstenite/native-tls 的入向流量存在秒级节流（实测 E 滞后
+ * 线性累积至 20s+），rustls 握手被中间盒掐断；Node 的 TLS 指纹全速通行（p50 <300ms）。
+ * 故采集用 Node，回放/统计/评估用 Rust（examples/data_recorder.rs stats、signal_eval_demo），
+ * JSONL 格式完全一致：{"recvTs":<ms>,"stream":"...","data":{...}}
+ *
+ * 用法：
+ *   node scripts/data_recorder.mjs record BTCUSDT ./data 240        # 240 分钟后自动停止
+ *   node scripts/data_recorder.mjs record BTCUSDT ./data            # Ctrl-C 停止
+ *
+ * 流：bookTicker + depth20@100ms + depth@100ms(diff) + aggTrade
+ * 特性：按小时轮转文件、指数退避重连、30s 进度报告、recvTs 本地接收时间戳
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const DEFAULT_WS_BASE = 'wss://data-stream.binance.vision';
+const args = process.argv.slice(2);
+const mode = args[0];
+
+function nowMs() { return Date.now(); }
+
+class RotatingWriter {
+  constructor(dir, symbol) {
+    this.dir = dir;
+    this.symbol = symbol;
+    this.hour = null;
+    this.fd = null;
+    this.lines = 0;
+    this.bytes = 0;
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  writeLine(tsMs, stream, data) {
+    const hour = Math.floor(tsMs / 3600000);
+    if (this.fd === null || hour !== this.hour) {
+      if (this.fd !== null) fs.closeSync(this.fd);
+      const file = path.join(this.dir, `${this.symbol}_${hour}.jsonl`);
+      this.fd = fs.openSync(file, 'a');
+      this.hour = hour;
+      console.log(`[rotate] writing ${file}`);
+    }
+    const line = `{"recvTs":${tsMs},"stream":${JSON.stringify(stream)},"data":${data}}\n`;
+    fs.writeSync(this.fd, line);
+    this.lines++;
+    this.bytes += line.length;
+  }
+  close() { if (this.fd !== null) fs.closeSync(this.fd); }
+}
+
+async function record(symbol, outdir, minutes) {
+  const wsBase = process.env.BINANCE_WS_BASE || DEFAULT_WS_BASE;
+  const sym = symbol.toLowerCase();
+  const streams = `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade`;
+  const url = `${wsBase}/stream?streams=${streams}`;
+  const writer = new RotatingWriter(outdir, symbol);
+  const t0 = nowMs();
+  const deadline = minutes ? t0 + minutes * 60_000 : Infinity;
+  const counts = {};
+  let lastFlush = nowMs(), lastReport = nowMs(), backoff = 2000;
+
+  console.log(`recording ${streams} -> ${outdir}/${symbol}_HOUR.jsonl`);
+  console.log(`endpoint: ${url}`);
+
+  while (nowMs() < deadline) {
+    let ws;
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      console.error(`[${nowMs()}] ws construct error: ${e.message}`);
+      await sleep(backoff); backoff = Math.min(backoff * 2, 30000); continue;
+    }
+    const closed = new Promise((res) => { ws.onclose = () => res(); ws.onerror = () => {}; });
+    const stopped = new Promise((res) => {
+      ws.onmessage = (e) => {
+        const ts = nowMs();
+        let m;
+        try { m = JSON.parse(e.data); } catch { return; }
+        if (m && m.stream && m.data) {
+          writer.writeLine(ts, m.stream, JSON.stringify(m.data));
+          counts[m.stream] = (counts[m.stream] || 0) + 1;
+        }
+        if (nowMs() >= deadline) { try { ws.close(1000); } catch {} res(); }
+        if (nowMs() - lastFlush > 5000) { fs.fsyncSync(writer.fd); lastFlush = nowMs(); }
+        if (nowMs() - lastReport > 30000) { report(counts, writer, t0); lastReport = nowMs(); }
+      };
+    });
+    console.log(`[${nowMs()}] connected`);
+    await Promise.race([closed, stopped, sleepUntil(deadline)]);
+    try { ws.close(); } catch {}
+    if (nowMs() >= deadline) break;
+    console.log(`[${nowMs()}] reconnecting in ${backoff}ms (recorded ${writer.lines} lines, ${(writer.bytes / 1e6).toFixed(1)} MB)`);
+    await sleep(backoff); backoff = Math.min(backoff * 2, 30000);
+  }
+  writer.close();
+  report(counts, writer, t0);
+  console.log(`done: ${writer.lines} lines, ${(writer.bytes / 1e6).toFixed(1)} MB -> ${outdir}/`);
+}
+
+function report(counts, writer, t0) {
+  const secs = Math.max((nowMs() - t0) / 1000, 1e-9);
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  console.error(`[t=${secs.toFixed(0)}s] ${writer.lines} lines (${(total / secs).toFixed(1)}/s, ${(writer.bytes / 1e6).toFixed(1)} MB): ${Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+}
+
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+function sleepUntil(ts) { return new Promise((r) => setTimeout(r, Math.max(0, ts - nowMs()))); }
+
+if (mode === 'record') {
+  const symbol = args[1] || 'BTCUSDT';
+  const outdir = args[2] || './data';
+  const minutes = args[3] ? parseInt(args[3], 10) : null;
+  if (minutes !== null && (isNaN(minutes) || minutes < 0)) {
+    console.error(`invalid minutes arg '${args[3]}': must be a non-negative integer`);
+    process.exit(1);
+  }
+  process.on('SIGINT', () => { console.log('interrupted, exiting'); process.exit(0); });
+  record(symbol, outdir, minutes).catch((e) => { console.error('record error:', e); process.exit(1); });
+} else {
+  console.error('usage: node scripts/data_recorder.mjs record <SYMBOL> <outdir> [minutes]');
+  console.error('       (stats 用 Rust 端: cargo run --example data_recorder -- stats <files...>)');
+  process.exit(1);
+}

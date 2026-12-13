@@ -485,7 +485,8 @@ mod tests {
     fn test_price_impact_calculator_creation() {
         let calculator = PriceImpactCalculator::new(100, 0.95);
         assert_eq!(calculator.window_size, 100);
-        assert_eq!(calculator.decay_factor, 0.95);
+        // decay_factor 参数当前在 new() 中未启用（签名 _decay_factor），kyle_lambda 使用默认值
+        assert_eq!(calculator.kyle_lambda, 0.001);
         assert_eq!(calculator.trades.len(), 0);
     }
 

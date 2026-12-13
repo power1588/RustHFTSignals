@@ -104,7 +104,7 @@ impl BinanceRealtimeFactors {
             vpin_calculator: VPINCalculator::new(
                 vpin_config,
                 25, // 减少到25个桶，只需13个桶就能开始计算
-                hft_data_processor::factors::TradeClassificationMethod::TradeDirection
+                hft_data_processor::factors::vpin::TradeClassificationMethod::TradeDirection
             ),
             price_impact_calculator: PriceImpactCalculator::with_defaults(),
             liquidity_calculator: LiquidityCalculator::with_defaults(),
@@ -340,7 +340,9 @@ impl BinanceRealtimeFactors {
     /// 连接到Binance WebSocket并开始监控
     pub async fn start_monitoring(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let symbol_lower = self.symbol.to_lowercase();
-        let ws_url = format!("wss://stream.binance.com:9443/ws/{}@trade", symbol_lower);
+        let ws_base = std::env::var("BINANCE_WS_BASE")
+            .unwrap_or_else(|_| "wss://data-stream.binance.vision".to_string());
+        let ws_url = format!("{}/ws/{}@trade", ws_base, symbol_lower);
         
         info!("🔗 连接到Binance WebSocket: {}", ws_url);
         info!("📊 开始监控 {} 的实时高频因子...", self.symbol);

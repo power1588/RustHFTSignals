@@ -80,3 +80,5 @@ build/
 
 # 测试产物
 test_results/
+# TICKET-0 market data captures
+data/
