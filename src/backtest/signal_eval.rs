@@ -18,6 +18,8 @@ pub struct EvalConfig {
     pub grid_step_ms: i64,
     /// 成交滚动窗口（毫秒），GridRow 里 buy_vol/sell_vol/trade_count 的口径
     pub trade_window_ms: i64,
+    /// 短成交窗口（毫秒），GridRow 里 buy_vol_s/sell_vol_s/buy_notional_s/sell_notional_s 的口径
+    pub short_trade_window_ms: i64,
     /// 评估 horizon 列表（毫秒）
     pub horizons: Vec<i64>,
     /// taker 手续费率（单边）
@@ -31,6 +33,7 @@ impl Default for EvalConfig {
         Self {
             grid_step_ms: 250,
             trade_window_ms: 30_000,
+            short_trade_window_ms: 5_000,
             horizons: vec![100, 500, 1_000, 5_000],
             fee_rate: 0.00075,
             label_threshold_half_spread: 0.5,
@@ -55,6 +58,13 @@ pub struct GridRow {
     pub buy_vol: f64,
     pub sell_vol: f64,
     pub trade_count: u64,
+    /// short_trade_window_ms 内的聚合（taker 失衡 / 买卖 VWAP 用）
+    pub buy_vol_s: f64,
+    pub sell_vol_s: f64,
+    pub buy_notional_s: f64,
+    pub sell_notional_s: f64,
+    /// 本网格步长内新增成交笔数（成交强度用）
+    pub trades_last_step: u64,
 }
 
 impl GridRow {
@@ -209,9 +219,17 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
     let mut trades: VecDeque<(i64, f64, bool)> = VecDeque::new();
     let mut buy_vol = 0.0;
     let mut sell_vol = 0.0;
+    // 短窗口（qty, notional）
+    let mut short_trades: VecDeque<(i64, f64, f64, bool)> = VecDeque::new();
+    let mut buy_vol_s = 0.0;
+    let mut sell_vol_s = 0.0;
+    let mut buy_notional_s = 0.0;
+    let mut sell_notional_s = 0.0;
+    let mut trades_last_step: u64 = 0;
 
     let mut t = first;
     while t <= last {
+        trades_last_step = 0;
         while i < events.len() && events[i].ts() <= t {
             match &events[i] {
                 Ev::Ticker { bid: b, bid_qty: bq, ask: a, ask_qty: aq, .. } => {
@@ -225,12 +243,18 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
                     depth_bids = bids.clone();
                     depth_asks = asks.clone();
                 }
-                Ev::Trade { ts: tts, qty, buyer_is_maker, .. } => {
+                Ev::Trade { ts: tts, price, qty, buyer_is_maker, .. } => {
                     trades.push_back((*tts, *qty, *buyer_is_maker));
+                    short_trades.push_back((*tts, *qty, *qty * *price, *buyer_is_maker));
+                    trades_last_step += 1;
                     if *buyer_is_maker {
                         sell_vol += qty;
+                        sell_vol_s += qty;
+                        sell_notional_s += qty * price;
                     } else {
                         buy_vol += qty;
+                        buy_vol_s += qty;
+                        buy_notional_s += qty * price;
                     }
                 }
             }
@@ -243,6 +267,20 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
                     sell_vol -= qty;
                 } else {
                     buy_vol -= qty;
+                }
+            } else {
+                break;
+            }
+        }
+        while let Some(front) = short_trades.front() {
+            if front.0 < t - cfg.short_trade_window_ms {
+                let (_, qty, notional, buyer_is_maker) = short_trades.pop_front().unwrap();
+                if buyer_is_maker {
+                    sell_vol_s -= qty;
+                    sell_notional_s -= notional;
+                } else {
+                    buy_vol_s -= qty;
+                    buy_notional_s -= notional;
                 }
             } else {
                 break;
@@ -262,6 +300,11 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
                 buy_vol,
                 sell_vol,
                 trade_count: trades.len() as u64,
+                buy_vol_s,
+                sell_vol_s,
+                buy_notional_s,
+                sell_notional_s,
+                trades_last_step,
             });
         }
         t += cfg.grid_step_ms;
@@ -481,6 +524,7 @@ mod tests {
         EvalConfig {
             grid_step_ms: 1000,
             trade_window_ms: 30_000,
+            short_trade_window_ms: 5_000,
             horizons: vec![1000, 2000],
             fee_rate: 0.00075,
             label_threshold_half_spread: 0.5,
@@ -500,6 +544,13 @@ mod tests {
         assert_eq!(rows[2].trade_count, 2);
         assert!((rows[2].buy_vol - 0.7).abs() < 1e-9);
         assert!((rows[2].sell_vol - 0.5).abs() < 1e-9);
+        // 短窗口聚合与每步成交数（5s 窗口内两笔都在）
+        assert_eq!(rows[2].trades_last_step, 2);
+        assert!((rows[2].buy_vol_s - 0.7).abs() < 1e-9);
+        assert!((rows[2].sell_vol_s - 0.5).abs() < 1e-9);
+        assert!((rows[2].buy_notional_s - 100.45 * 0.7).abs() < 1e-9);
+        assert!((rows[2].sell_notional_s - 100.4 * 0.5).abs() < 1e-9);
+        assert_eq!(rows[3].trades_last_step, 0);
         assert_eq!(rows[2].depth_bids.len(), 2);
         // 顶档失衡来自 tick@1999（bq=2, aq=1 → +1/3）
         assert!((rows[2].top_imbalance() - 1.0 / 3.0).abs() < 1e-9);
