@@ -141,3 +141,19 @@
 | rv_jump_ratio | 0.511 | 0.513 | 门控类，符合定位 |
 
 结论：queue_race_prob 验证了「单调变换不改变符号级评价」的方法论预期；book_update_imbalance 的弱点明确指向 P2-5（事件级增量簿）的必要性。175 个单测通过，新增 4 个 golden 断言（每步买卖笔数、深度逐档变动）。
+
+---
+
+## 附：P2-5 增量簿验收（2026-12-13，M2 前置）
+
+- 交付：`src/backtest/incremental_book.rs`（Binance spot diff 协议完整实现：快照重置 / 陈旧丢弃 / 断档检测 + 快照重同步 / merge_snapshot_top 合并清洗），6/6 单测
+- 对账（1h 真实数据，examples/book_reconcile.rs，按 updateId 对齐）：精确落点 100%、**top1 双侧 100%、top20 逐档 99.71%、完全一致 98.6%**（快照合并清洗生效后）；合并后 100%（构造性验证）
+- 证据：docs/quality_reports/2026-12-13_book_reconcile.txt
+
+三个关键发现：
+
+1. **两条流系统性时序错位**：严格时点口径下 diff 全部陈旧（快照流的 lastUpdateId 恒超前于同时刻 diff 的 u）——对账与簿维护必须按 updateId 对齐，不能按接收时间
+2. **WS-only 采集的固有盲区**：引导快照只给前 20 档，从未变动的深层灰尘档不可见，污染排名 3+（无清洗时逐档 93.7%，且集中在 bid 侧灰尘量级 0.0001 级）
+3. **解法验证**：merge_snapshot_top 在精确落点合并（删除快照证明不存在的档、保留更深层）→ 99.71%；彻底方案为 REST 全深度快照引导（采集器增强项，列入 P2-10 附带）
+
+P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。

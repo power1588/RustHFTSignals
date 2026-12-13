@@ -94,14 +94,26 @@ pub trait Signal {
 #[derive(Debug, Clone)]
 pub enum Ev {
     Ticker { ts: i64, bid: f64, bid_qty: f64, ask: f64, ask_qty: f64 },
-    Depth { ts: i64, bids: Vec<(f64, f64)>, asks: Vec<(f64, f64)> },
+    /// depth20 快照流（含 lastUpdateId）
+    Depth { ts: i64, last_update_id: u64, bids: Vec<(f64, f64)>, asks: Vec<(f64, f64)> },
+    /// diff depth 流（depthUpdate：U/u 与 b/a 增量）
+    DiffDepth {
+        ts: i64,
+        first_update_id: u64,
+        final_update_id: u64,
+        bids: Vec<(f64, f64)>,
+        asks: Vec<(f64, f64)>,
+    },
     Trade { ts: i64, price: f64, qty: f64, buyer_is_maker: bool },
 }
 
 impl Ev {
     fn ts(&self) -> i64 {
         match self {
-            Ev::Ticker { ts, .. } | Ev::Depth { ts, .. } | Ev::Trade { ts, .. } => *ts,
+            Ev::Ticker { ts, .. }
+            | Ev::Depth { ts, .. }
+            | Ev::DiffDepth { ts, .. }
+            | Ev::Trade { ts, .. } => *ts,
         }
     }
 }
@@ -131,6 +143,18 @@ pub fn parse_events(text: &str) -> Vec<Ev> {
         let ts = v.get("recvTs").and_then(|t| t.as_i64()).unwrap_or(0);
         let stream = v.get("stream").and_then(|s| s.as_str()).unwrap_or("");
         let data = v.get("data");
+        let levels_arr = |val: Option<&Value>| -> Vec<(f64, f64)> {
+            val.and_then(|a| a.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|lv| {
+                            let pair = lv.as_array()?;
+                            Some((f(pair.first())?, f(pair.get(1))?))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         if stream.ends_with("@bookTicker") {
             if let (Some(bid), Some(ask), Some(bq), Some(aq)) = (
                 f(data.and_then(|d| d.get("b"))),
@@ -140,25 +164,29 @@ pub fn parse_events(text: &str) -> Vec<Ev> {
             ) {
                 events.push(Ev::Ticker { ts, bid, bid_qty: bq, ask, ask_qty: aq });
             }
+        } else if stream.contains("@depth@") {
+            // diff depth 流（depthUpdate）
+            let (u, fu) = (
+                data.and_then(|d| d.get("U")).and_then(|x| x.as_u64()),
+                data.and_then(|d| d.get("u")).and_then(|x| x.as_u64()),
+            );
+            if let (Some(first_update_id), Some(final_update_id)) = (u, fu) {
+                let bids = levels_arr(data.and_then(|d| d.get("b")));
+                let asks = levels_arr(data.and_then(|d| d.get("a")));
+                if !bids.is_empty() || !asks.is_empty() {
+                    events.push(Ev::DiffDepth { ts, first_update_id, final_update_id, bids, asks });
+                }
+            }
         } else if stream.contains("@depth") {
-            let levels = |key: &str| -> Vec<(f64, f64)> {
-                data.and_then(|d| d.get(key))
-                    .and_then(|a| a.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|lv| {
-                                let pair = lv.as_array()?;
-                                Some((f(pair.first())?, f(pair.get(1))?))
-                            })
-                            .take(20)
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            };
-            let bids = levels("bids");
-            let asks = levels("asks");
+            // 快照流（depth20）
+            let last_update_id = data
+                .and_then(|d| d.get("lastUpdateId"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0);
+            let bids = levels_arr(data.and_then(|d| d.get("bids")));
+            let asks = levels_arr(data.and_then(|d| d.get("asks")));
             if !bids.is_empty() || !asks.is_empty() {
-                events.push(Ev::Depth { ts, bids, asks });
+                events.push(Ev::Depth { ts, last_update_id, bids, asks });
             }
         } else if stream.ends_with("@aggTrade") || stream.ends_with("@trade") {
             if let (Some(price), Some(qty)) =
@@ -270,6 +298,8 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
                     depth_bids = bids.clone();
                     depth_asks = asks.clone();
                 }
+                // diff 流不进网格（供增量簿 builder 消费）
+                Ev::DiffDepth { .. } => {}
                 Ev::Trade { ts: tts, price, qty, buyer_is_maker, .. } => {
                     trades.push_back((*tts, *qty, *buyer_is_maker));
                     short_trades.push_back((*tts, *qty, *qty * *price, *buyer_is_maker));
