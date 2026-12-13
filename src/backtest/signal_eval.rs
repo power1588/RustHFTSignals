@@ -65,6 +65,12 @@ pub struct GridRow {
     pub sell_notional_s: f64,
     /// 本网格步长内新增成交笔数（成交强度用）
     pub trades_last_step: u64,
+    /// 本网格步长内新增主动买/卖笔数（trade-sign 自相关用）
+    pub buys_last_step: u64,
+    pub sells_last_step: u64,
+    /// short_trade_window_ms 内深度逐档变动计数（订单簿更新失衡用）
+    pub depth_bid_updates_s: u64,
+    pub depth_ask_updates_s: u64,
 }
 
 impl GridRow {
@@ -226,10 +232,20 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
     let mut buy_notional_s = 0.0;
     let mut sell_notional_s = 0.0;
     let mut trades_last_step: u64 = 0;
+    let mut buys_last_step: u64 = 0;
+    let mut sells_last_step: u64 = 0;
+    // 深度快照逐档变动（5s 滚动）
+    let mut prev_depth_bids: Vec<(f64, f64)> = Vec::new();
+    let mut prev_depth_asks: Vec<(f64, f64)> = Vec::new();
+    let mut depth_upd_events: VecDeque<(i64, u64, u64)> = VecDeque::new();
+    let mut depth_bid_updates_s: u64 = 0;
+    let mut depth_ask_updates_s: u64 = 0;
 
     let mut t = first;
     while t <= last {
         trades_last_step = 0;
+        buys_last_step = 0;
+        sells_last_step = 0;
         while i < events.len() && events[i].ts() <= t {
             match &events[i] {
                 Ev::Ticker { bid: b, bid_qty: bq, ask: a, ask_qty: aq, .. } => {
@@ -239,7 +255,18 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
                     ask_qty = *aq;
                     have_ticker = true;
                 }
-                Ev::Depth { bids, asks, .. } => {
+                Ev::Depth { ts, bids, asks, .. } => {
+                    if prev_depth_bids.is_empty() && prev_depth_asks.is_empty() {
+                        // 首个快照建立基线，不计变动
+                    } else {
+                        let bid_upd = count_level_changes(&prev_depth_bids, bids);
+                        let ask_upd = count_level_changes(&prev_depth_asks, asks);
+                        depth_upd_events.push_back((*ts, bid_upd, ask_upd));
+                        depth_bid_updates_s += bid_upd;
+                        depth_ask_updates_s += ask_upd;
+                    }
+                    prev_depth_bids = bids.clone();
+                    prev_depth_asks = asks.clone();
                     depth_bids = bids.clone();
                     depth_asks = asks.clone();
                 }
@@ -247,6 +274,11 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
                     trades.push_back((*tts, *qty, *buyer_is_maker));
                     short_trades.push_back((*tts, *qty, *qty * *price, *buyer_is_maker));
                     trades_last_step += 1;
+                    if *buyer_is_maker {
+                        sells_last_step += 1;
+                    } else {
+                        buys_last_step += 1;
+                    }
                     if *buyer_is_maker {
                         sell_vol += qty;
                         sell_vol_s += qty;
@@ -286,6 +318,15 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
                 break;
             }
         }
+        while let Some(front) = depth_upd_events.front() {
+            if front.0 < t - cfg.short_trade_window_ms {
+                let (_, bid_upd, ask_upd) = depth_upd_events.pop_front().unwrap();
+                depth_bid_updates_s -= bid_upd;
+                depth_ask_updates_s -= ask_upd;
+            } else {
+                break;
+            }
+        }
         if have_ticker && bid > 0.0 && ask > bid {
             rows.push(GridRow {
                 ts: t,
@@ -305,11 +346,33 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
                 buy_notional_s,
                 sell_notional_s,
                 trades_last_step,
+                buys_last_step,
+                sells_last_step,
+                depth_bid_updates_s,
+                depth_ask_updates_s,
             });
         }
         t += cfg.grid_step_ms;
     }
     rows
+}
+
+/// 深度快照逐档变动计数：新快照中 qty 变化的档 + 旧快照中消失的档
+fn count_level_changes(old: &[(f64, f64)], new: &[(f64, f64)]) -> u64 {
+    let mut n = 0u64;
+    for (p, q) in new {
+        match old.iter().find(|(op, _)| (*op - p).abs() < 1e-12) {
+            Some((_, oq)) if (*oq - q).abs() > 1e-12 => n += 1,
+            None => n += 1,
+            _ => {}
+        }
+    }
+    for (op, _) in old {
+        if !new.iter().any(|(p, _)| (*p - op).abs() < 1e-12) {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// 方向标签：+1 / -1 / 0(flat)。None = t+h 超出数据范围
@@ -506,6 +569,13 @@ mod tests {
                 ts
             )
         };
+        // 第二个快照：bid 首档 2.0 → 2.5（1 处变动），asks 不变
+        let depth2 = |ts: i64| {
+            format!(
+                "{{\"recvTs\":{},\"stream\":\"xusdt@depth20@100ms\",\"data\":{{\"bids\":[[\"100.0\",\"2.5\"],[\"99.9\",\"1.0\"]],\"asks\":[[\"100.2\",\"1.0\"]]}}}}\n",
+                ts
+            )
+        };
         let mut s = String::new();
         // mid 序列: 100.1, 100.4, 100.7, 100.4, 100.1, 100.4（后三条镜像回落再抬升，覆盖 down 标签）
         s.push_str(&tick(0, "100.0", "2.0", "100.2", "1.0")); // mid 100.1, imb +1/3
@@ -517,6 +587,7 @@ mod tests {
         s.push_str(&trade(1200, "100.4", "0.5", true)); // seller-aggressive（m=true 买方是 maker → 记 sell）
         s.push_str(&trade(1300, "100.45", "0.7", false));
         s.push_str(&depth(1500));
+        s.push_str(&depth2(2500));
         s
     }
 
@@ -551,6 +622,13 @@ mod tests {
         assert!((rows[2].buy_notional_s - 100.45 * 0.7).abs() < 1e-9);
         assert!((rows[2].sell_notional_s - 100.4 * 0.5).abs() < 1e-9);
         assert_eq!(rows[3].trades_last_step, 0);
+        // 行 t=2000：一买一卖
+        assert_eq!(rows[2].buys_last_step, 1);
+        assert_eq!(rows[2].sells_last_step, 1);
+        // 行 t=3000：可见 depth2@2500（bid 首档 2.0→2.5，1 处变动；ask 0）；首个快照只建基线
+        assert_eq!(rows[2].depth_bid_updates_s, 0);
+        assert_eq!(rows[3].depth_bid_updates_s, 1);
+        assert_eq!(rows[3].depth_ask_updates_s, 0);
         assert_eq!(rows[2].depth_bids.len(), 2);
         // 顶档失衡来自 tick@1999（bq=2, aq=1 → +1/3）
         assert!((rows[2].top_imbalance() - 1.0 / 3.0).abs() < 1e-9);

@@ -8,8 +8,9 @@ use hft_data_processor::backtest::signal_eval::{
     TopImbalanceToy,
 };
 use hft_data_processor::factors::{
-    MicroPriceCalculator, MultiLevelBookImbalance, SpreadStateCalculator, TakerImbalanceCalculator,
-    TradeIntensityCalculator, VwapSpreadCalculator,
+    BookUpdateImbalance, MicroPriceCalculator, MultiLevelBookImbalance, QueueRaceProbability,
+    RealizedVolJump, SpreadStateCalculator, TakerImbalanceCalculator, TradeIntensityCalculator,
+    TradeSignAutocorrelation, VwapSpreadCalculator,
 };
 use std::env;
 
@@ -48,6 +49,10 @@ fn main() {
         Box::new(VwapSpreadCalculator::default()),
         Box::new(SpreadStateCalculator::default()),
         Box::new(TradeIntensityCalculator::default()),
+        Box::new(BookUpdateImbalance::default()),
+        Box::new(QueueRaceProbability::default()),
+        Box::new(TradeSignAutocorrelation::default()),
+        Box::new(RealizedVolJump::default()),
         Box::new(TopImbalanceToy),
     ];
 

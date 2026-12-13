@@ -41,6 +41,12 @@ pub mod vwap_spread;
 pub mod spread_state;
 pub mod trade_intensity;
 
+// 阶段二第一批（P2-1~4）
+pub mod update_imbalance;
+pub mod queue_race;
+pub mod trade_sign_acf;
+pub mod rv_jump;
+
 // 重新导出主要类型
 pub use ofi::OrderFlowImbalanceCalculator;
 pub use corrected_ofi::CorrectedOFICalculator;
@@ -62,3 +68,7 @@ pub use taker_imbalance::TakerImbalanceCalculator;
 pub use vwap_spread::VwapSpreadCalculator;
 pub use spread_state::SpreadStateCalculator;
 pub use trade_intensity::TradeIntensityCalculator;
+pub use update_imbalance::BookUpdateImbalance;
+pub use queue_race::QueueRaceProbability;
+pub use trade_sign_acf::TradeSignAutocorrelation;
+pub use rv_jump::RealizedVolJump;
