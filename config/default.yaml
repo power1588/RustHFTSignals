@@ -2,8 +2,8 @@
 
 exchange:
   name: "binance"
-  rest_api_base_url: "https://api.binance.com"
-  websocket_base_url: "wss://stream.binance.com:9443"
+  rest_api_base_url: "https://data-api.binance.vision"
+  websocket_base_url: "wss://data-stream.binance.vision"
   subscriptions:
     - symbol: "BTCUSDT"
       streams: ["trade", "depth"]
