@@ -4,7 +4,12 @@
 //!   cargo run --example signal_eval_demo -- ./data/BTCUSDT_*.jsonl [report.md]
 
 use hft_data_processor::backtest::signal_eval::{
-    eval_signal, load_events_from_files, write_report, EvalConfig, Signal, TopImbalanceToy,
+    build_grid, eval_signal, load_events_from_files, write_report, EvalConfig, Signal,
+    TopImbalanceToy,
+};
+use hft_data_processor::factors::{
+    MicroPriceCalculator, MultiLevelBookImbalance, SpreadStateCalculator, TakerImbalanceCalculator,
+    TradeIntensityCalculator, VwapSpreadCalculator,
 };
 use std::env;
 
@@ -14,8 +19,10 @@ fn main() {
         eprintln!("usage: signal_eval_demo <capture.jsonl ...> [report.md]");
         std::process::exit(1);
     }
-    let paths: Vec<String> = args[1..].to_vec();
     let report_path = args.last().filter(|p| p.ends_with(".md")).cloned();
+    // 报告路径不算数据文件
+    let data_end = if report_path.is_some() && args.len() >= 3 { args.len() - 1 } else { args.len() };
+    let paths: Vec<String> = args[1..data_end].to_vec();
 
     let events = match load_events_from_files(&paths) {
         Ok(e) => e,
@@ -34,15 +41,29 @@ fn main() {
         std::process::exit(1);
     }
 
-    let mut toy = TopImbalanceToy;
-    let metrics = eval_signal(&rows, &cfg, &mut toy);
-    let report = write_report(toy.name(), &rows, &metrics, &cfg);
+    let mut signals: Vec<Box<dyn Signal>> = vec![
+        Box::new(MicroPriceCalculator::default()),
+        Box::new(MultiLevelBookImbalance::default()),
+        Box::new(TakerImbalanceCalculator::default()),
+        Box::new(VwapSpreadCalculator::default()),
+        Box::new(SpreadStateCalculator::default()),
+        Box::new(TradeIntensityCalculator::default()),
+        Box::new(TopImbalanceToy),
+    ];
+
+    let mut combined = String::new();
+    for sig in signals.iter_mut() {
+        let metrics = eval_signal(&rows, &cfg, sig.as_mut());
+        combined.push_str(&write_report(sig.name(), &rows, &metrics, &cfg));
+        combined.push_str("\n---\n\n");
+        println!("evaluated: {}", sig.name());
+    }
 
     match report_path {
         Some(p) => {
-            std::fs::write(&p, &report).expect("write report");
+            std::fs::write(&p, &combined).expect("write report");
             println!("report written: {}", p);
         }
-        None => print!("{}", report),
+        None => print!("{}", combined),
     }
 }
