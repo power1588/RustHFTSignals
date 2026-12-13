@@ -284,19 +284,22 @@ pub fn build_grid(events: &[Ev], cfg: &EvalConfig) -> Vec<GridRow> {
                     have_ticker = true;
                 }
                 Ev::Depth { ts, bids, asks, .. } => {
+                    // 网格信号只消费前 20 档（快照流本来就是 20；REST 引导行有 5000 档）
+                    let bids20: Vec<(f64, f64)> = bids.iter().take(20).cloned().collect();
+                    let asks20: Vec<(f64, f64)> = asks.iter().take(20).cloned().collect();
                     if prev_depth_bids.is_empty() && prev_depth_asks.is_empty() {
                         // 首个快照建立基线，不计变动
                     } else {
-                        let bid_upd = count_level_changes(&prev_depth_bids, bids);
-                        let ask_upd = count_level_changes(&prev_depth_asks, asks);
+                        let bid_upd = count_level_changes(&prev_depth_bids, &bids20);
+                        let ask_upd = count_level_changes(&prev_depth_asks, &asks20);
                         depth_upd_events.push_back((*ts, bid_upd, ask_upd));
                         depth_bid_updates_s += bid_upd;
                         depth_ask_updates_s += ask_upd;
                     }
-                    prev_depth_bids = bids.clone();
-                    prev_depth_asks = asks.clone();
-                    depth_bids = bids.clone();
-                    depth_asks = asks.clone();
+                    prev_depth_bids = bids20.clone();
+                    prev_depth_asks = asks20.clone();
+                    depth_bids = bids20;
+                    depth_asks = asks20;
                 }
                 // diff 流不进网格（供增量簿 builder 消费）
                 Ev::DiffDepth { .. } => {}

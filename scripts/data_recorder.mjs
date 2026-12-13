@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const DEFAULT_WS_BASE = 'wss://data-stream.binance.vision';
+const DEFAULT_REST_BASE = 'https://data-api.binance.vision';
 const args = process.argv.slice(2);
 const mode = args[0];
 
@@ -48,6 +49,23 @@ class RotatingWriter {
     this.bytes += line.length;
   }
   close() { if (this.fd !== null) fs.closeSync(this.fd); }
+}
+
+async function fetchRestSnapshot(writer, symbol) {
+  // REST 全深度快照引导（修 WS-only 深层盲区，见 SPEC P2-5 验收）：
+  // 写为 <sym>@depth5000rest 行，下游 Ev 解析按快照处理（含 lastUpdateId）
+  const restBase = process.env.BINANCE_REST_BASE || DEFAULT_REST_BASE;
+  const url = `${restBase}/api/v3/depth?symbol=${symbol}&limit=5000`;
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const depth = await resp.json();
+    if (!depth.lastUpdateId || !depth.bids) throw new Error('malformed depth payload');
+    writer.writeLine(Date.now(), `${symbol.toLowerCase()}@depth5000rest`, JSON.stringify(depth));
+    console.log(`[bootstrap] REST depth snapshot written (lastUpdateId=${depth.lastUpdateId}, ${depth.bids.length}+${depth.asks.length} levels)`);
+  } catch (e) {
+    console.error(`[${Date.now()}] REST bootstrap failed (continuing WS-only): ${e.message}`);
+  }
 }
 
 async function record(symbol, outdir, minutes) {
@@ -88,6 +106,7 @@ async function record(symbol, outdir, minutes) {
       };
     });
     console.log(`[${nowMs()}] connected`);
+    await fetchRestSnapshot(writer, symbol);
     await Promise.race([closed, stopped, sleepUntil(deadline)]);
     try { ws.close(); } catch {}
     if (nowMs() >= deadline) break;

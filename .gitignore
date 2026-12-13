@@ -82,3 +82,6 @@ build/
 test_results/
 # TICKET-0 market data captures
 data/
+
+data24/
+data24_eth/
