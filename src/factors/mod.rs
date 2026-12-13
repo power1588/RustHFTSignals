@@ -51,6 +51,9 @@ pub mod rv_jump;
 pub mod mlofi;
 pub mod passive_withdrawal;
 
+// 阶段二第三批（P2-8）
+pub mod composite;
+
 // 重新导出主要类型
 pub use ofi::OrderFlowImbalanceCalculator;
 pub use corrected_ofi::CorrectedOFICalculator;
@@ -78,3 +81,4 @@ pub use trade_sign_acf::TradeSignAutocorrelation;
 pub use rv_jump::RealizedVolJump;
 pub use mlofi::MultiLevelOfi;
 pub use passive_withdrawal::NetPassiveWithdrawal;
+pub use composite::{CompositeAlpha, GatedMicroPrice};
