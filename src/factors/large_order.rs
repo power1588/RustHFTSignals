@@ -665,8 +665,8 @@ mod tests {
     fn test_large_order_calculator_creation() {
         let calculator = LargeOrderCalculator::with_defaults();
         assert_eq!(calculator.max_trades, 2000);
-        assert_eq!(calculator.time_window_ms, 30000);
-        assert_eq!(calculator.min_trades, 20);
+        assert_eq!(calculator.large_order_config.rolling_window_ms, 60000);
+        assert_eq!(calculator.min_trades, 50);
     }
 
     #[test]
