@@ -47,6 +47,10 @@ pub mod queue_race;
 pub mod trade_sign_acf;
 pub mod rv_jump;
 
+// 阶段二第二批（P2-6/7）
+pub mod mlofi;
+pub mod passive_withdrawal;
+
 // 重新导出主要类型
 pub use ofi::OrderFlowImbalanceCalculator;
 pub use corrected_ofi::CorrectedOFICalculator;
@@ -72,3 +76,5 @@ pub use update_imbalance::BookUpdateImbalance;
 pub use queue_race::QueueRaceProbability;
 pub use trade_sign_acf::TradeSignAutocorrelation;
 pub use rv_jump::RealizedVolJump;
+pub use mlofi::MultiLevelOfi;
+pub use passive_withdrawal::NetPassiveWithdrawal;
