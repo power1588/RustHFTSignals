@@ -77,7 +77,7 @@ async function record(symbol, outdir, minutes) {
   const t0 = nowMs();
   const deadline = minutes ? t0 + minutes * 60_000 : Infinity;
   const counts = {};
-  let lastFlush = nowMs(), lastReport = nowMs(), backoff = 2000;
+  let lastFlush = nowMs(), lastReport = nowMs(), backoff = 10000;
 
   console.log(`recording ${streams} -> ${outdir}/${symbol}_HOUR.jsonl`);
   console.log(`endpoint: ${url}`);
@@ -111,7 +111,7 @@ async function record(symbol, outdir, minutes) {
     try { ws.close(); } catch {}
     if (nowMs() >= deadline) break;
     console.log(`[${nowMs()}] reconnecting in ${backoff}ms (recorded ${writer.lines} lines, ${(writer.bytes / 1e6).toFixed(1)} MB)`);
-    await sleep(backoff); backoff = Math.min(backoff * 2, 30000);
+    await sleep(backoff); backoff = Math.min(backoff * 2, 60000);
   }
   writer.close();
   report(counts, writer, t0);
