@@ -19,10 +19,11 @@ futures = "0.3"
 # Web and networking
 reqwest = { version = "0.11", features = ["json", "rustls-tls"] }
 native-tls = "0.2.12"
-tokio-tungstenite = { version = "0.23.1", features = ["native-tls"] }
+tokio-tungstenite = { version = "0.23.1", features = ["native-tls", "rustls-tls-webpki-roots"] }
 hyper = "0.14"
 http = "0.2"
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+webpki-roots = "0.26"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
