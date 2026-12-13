@@ -1,0 +1,12 @@
+[package]
+name = "hft-runner"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+description = "Execution-level backtest runner on hftbacktest (P2-9), decoupled from the main crate's dependency tree"
+
+[dependencies]
+hftbacktest = "0.9.4"
+
+[profile.release]
+opt-level = 3
