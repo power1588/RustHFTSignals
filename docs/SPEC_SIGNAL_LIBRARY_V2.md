@@ -253,3 +253,21 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 交叉校验升级为**全信号全序列**：15 信号（含滚动状态型）× 全行复算，Python 独立实现精确复刻 Rust 滚动语义（含样本方差 n−1、空深度回退顶档）
 - 三个数据集全过：BTC 1h 10,812 行 / ETH 1h 14,385 行 / 24h 时段 14,397 行，无 NaN/Inf
 - 高频指标计算验证至此完备：单测（194）+ 确定性 + 吞吐 + 逐值交叉，覆盖公式、滚动状态、守卫语义三层
+
+---
+
+## 附：T3 Alpha 研究首批结果（2026-12-14，CatBoost + SHAP）
+
+- 方法：24h 双币特征面板（各 34.6 万行、25 特征），未来中间价方向标签（1s/5s horizon、0.5×spread 阈值、flat 剔除），时间切分 70/30 无前视，CatBoost 600×depth6，SHAP 重要性 + 跨资产迁移（复现加密微观结构 2026 的方法与「普适特征」假设）
+- **AUC 结果**：
+
+| horizon | BTC OOS | ETH OOS | BTC→ETH | ETH→BTC |
+|---|---|---|---|---|
+| 1s | 0.8640 | 0.8800 | 0.8568 | **0.9075** |
+| 5s | 0.6596 | 0.6777 | 0.6915 | 0.7455 |
+
+- **核心发现**：跨资产迁移 AUC ≈ 同资产 OOS（ETH→BTC 甚至高于 BTC 自身）——「普适特征」假设获得本仓实测支持，模型可跨币迁移而几乎不损失预测力
+- SHAP 重要性：1s 主导族 = 顶档失衡/microprice/queue_race（与单信号排序一致）；rv_jump 与 net_passive 在 1s/5s 均入前十；跨资产排序 Spearman 0.777（1s）/ 0.872（5s）
+- 报告：飞书 https://tcn7swgvyyvm.feishu.cn/docx/XrFldw14ao3wrNxVMt0ck4Dinad ；本地 docs/quality_reports/2026-12-14_alpha_research.md；脚本 scripts/alpha_research.py
+- 诚实警示：AUC 非 PnL（未含费用/执行）；None→0 填充；单日样本；面板含镜像时延档案（内部一致）
+- T3 后续：概率阈值门控（把 AUC 转成选择性交易信号）、Hawkes、DeepLOB
