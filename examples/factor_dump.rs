@@ -1,15 +1,18 @@
-//! 数值交叉校验数据导出：采样网格行 + Rust 因子计算值 → JSONL，
-//! 由 scripts/factor_crosscheck.py 用独立 Python 实现复算比对。
+//! 数值交叉校验数据导出（全信号版）：逐行网格输入 + Rust 因子计算值 → JSONL，
+//! 由 scripts/factor_crosscheck.py 用独立 Python 实现全序列复算比对。
 //!
 //! 用法：
 //!   cargo +1.85.0 run --release --example factor_dump -- <capture.jsonl ...> <out.jsonl> [sample_every]
+//!   sample_every=1 导出全部行（状态型因子复算需要完整序列）
 
 use hft_data_processor::backtest::signal_eval::{
-    build_grid, load_events_from_files, EvalConfig, Signal,
+    build_grid, load_events_from_files, EvalConfig, Signal, TopImbalanceToy,
 };
 use hft_data_processor::factors::{
-    GatedMicroPrice, MicroPriceCalculator, MultiLevelBookImbalance, MultiLevelOfi,
-    NetPassiveWithdrawal, QueueRaceProbability, TakerImbalanceCalculator, VwapSpreadCalculator,
+    BookUpdateImbalance, CompositeAlpha, GatedMicroPrice, MicroPriceCalculator,
+    MultiLevelBookImbalance, MultiLevelOfi, NetPassiveWithdrawal, QueueRaceProbability,
+    RealizedVolJump, SpreadStateCalculator, TakerImbalanceCalculator, TradeIntensityCalculator,
+    TradeSignAutocorrelation, VwapSpreadCalculator,
 };
 use std::env;
 use std::time::Instant;
@@ -36,7 +39,7 @@ fn main() {
         sample_every
     );
 
-    // 每行独立因子（状态因子也逐行喂全序列后再采样输出，保证与评估同语义）
+    // 全部 15 个信号逐行喂全序列（与评估同语义），按采样率导出输入与计算值
     let mut micro = MicroPriceCalculator::default();
     let mut obi = MultiLevelBookImbalance::default();
     let mut taker = TakerImbalanceCalculator::default();
@@ -45,17 +48,33 @@ fn main() {
     let mut mlofi = MultiLevelOfi::default();
     let mut passive = NetPassiveWithdrawal::default();
     let mut gated = GatedMicroPrice::default();
+    let mut spread = SpreadStateCalculator::default();
+    let mut intensity = TradeIntensityCalculator::default();
+    let mut acf = TradeSignAutocorrelation::default();
+    let mut jump = RealizedVolJump::default();
+    let mut upd = BookUpdateImbalance::default();
+    let mut composite = CompositeAlpha::default();
+    let mut toy = TopImbalanceToy;
 
     let mut out = String::new();
     for (i, row) in rows.iter().enumerate() {
-        let v_micro = micro.update(row);
-        let v_obi = obi.update(row);
-        let v_taker = taker.update(row);
-        let v_vwap = vwap.update(row);
-        let v_race = race.update(row);
-        let v_mlofi = mlofi.update(row);
-        let v_passive = passive.update(row);
-        let v_gated = gated.update(row);
+        let vals = [
+            micro.update(row),
+            obi.update(row),
+            taker.update(row),
+            vwap.update(row),
+            race.update(row),
+            mlofi.update(row),
+            passive.update(row),
+            gated.update(row),
+            spread.update(row),
+            intensity.update(row),
+            acf.update(row),
+            jump.update(row),
+            upd.update(row),
+            composite.update(row),
+            toy.update(row),
+        ];
         if i % sample_every != 0 {
             continue;
         }
@@ -63,24 +82,29 @@ fn main() {
             "{{\"ts\":{},\"bid\":{},\"ask\":{},\"bid_qty\":{},\"ask_qty\":{},\
              \"depth_bids\":{},\"depth_asks\":{},\
              \"buy_vol_s\":{},\"sell_vol_s\":{},\"buy_notional_s\":{},\"sell_notional_s\":{},\
+             \"trades_last_step\":{},\"buys_last_step\":{},\"sells_last_step\":{},\
+             \"depth_bid_updates_s\":{},\"depth_ask_updates_s\":{},\
              \"spread\":{},\"mid\":{},\
-             \"rust\":{{\"microprice_offset\":{},\"obi_l5\":{},\"taker_s\":{},\"vwap_spread\":{},\
-             \"queue_race\":{},\"mlofi_l5\":{},\"net_passive_z\":{},\"microprice_gated\":{}}}}}\n",
+             \"rust\":[{}]}}\n",
             row.ts,
             row.bid, row.ask, row.bid_qty, row.ask_qty,
-            top5(&row.depth_bids), top5(&row.depth_asks),
+            levels_json(&row.depth_bids), levels_json(&row.depth_asks),
             row.buy_vol_s, row.sell_vol_s, row.buy_notional_s, row.sell_notional_s,
+            row.trades_last_step, row.buys_last_step, row.sells_last_step,
+            row.depth_bid_updates_s, row.depth_ask_updates_s,
             row.spread, row.mid,
-            opt(v_micro), opt(v_obi), opt(v_taker), opt(v_vwap),
-            opt(v_race), opt(v_mlofi), opt(v_passive), opt(v_gated)
+            vals.iter().map(|v| opt(*v)).collect::<Vec<_>>().join(",")
         );
         out.push_str(&line);
     }
     std::fs::write(&out_path, out).expect("write dump");
-    println!("dump written: {}", out_path);
+    println!(
+        "dump written: {}（信号顺序见 scripts/factor_crosscheck.py NAMES）",
+        out_path
+    );
 }
 
-fn top5(v: &[(f64, f64)]) -> String {
+fn levels_json(v: &[(f64, f64)]) -> String {
     let items: Vec<String> = v
         .iter()
         .take(5)

@@ -18,3 +18,12 @@
 - BinanceWebSocketClient 手工握手请求缺 Host 头 → mock WS 集成测试修复（改用 into_client_request）
 
 已知无害现象：短窗口成交修剪存在 1e-12 级浮点负体积残差，全部被分母下限守卫兜住（交叉校验中验证）。
+
+---
+
+## 深化验证（全信号全序列交叉校验，2026-12-14 晚）
+
+- 交叉校验升级：15 个信号（公式型 + 滚动状态型）× 全序列逐行复算，Python 独立实现复刻 Rust 滚动语义
+- 三个数据集全部通过：BTC 1h（10,812 行）、ETH 1h（14,385 行）、24h 时段文件（14,397 行），公式型容差 1e-9、状态型 1e-6，无 NaN/Inf
+- 过程中修正两处 Python 复刻偏差（非 Rust 问题）：SpreadState/NetPassiveWithdrawal 实为样本方差（n−1）；obi_l5 深度为空时回退顶档
+- verify_local.sh 第 4 段升级为全序列口径

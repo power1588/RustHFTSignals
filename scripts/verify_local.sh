@@ -36,8 +36,8 @@ fi
 echo "===== 3/4 性能基准 ====="
 cargo +$TOOLCHAIN run --release --example factor_bench -- "${CAPTURES[@]}" 2>/dev/null
 
-echo "===== 4/4 数值交叉校验 ====="
-cargo +$TOOLCHAIN run --release --example factor_dump -- "${CAPTURES[@]}" /tmp/verify_dump.jsonl 200 > /dev/null 2>&1
+echo "===== 4/4 数值交叉校验（全信号全序列） ====="
+cargo +$TOOLCHAIN run --release --example factor_dump -- "${CAPTURES[@]}" /tmp/verify_dump.jsonl 1 > /dev/null 2>&1
 python3 scripts/factor_crosscheck.py /tmp/verify_dump.jsonl
 
 echo
