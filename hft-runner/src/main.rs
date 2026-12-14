@@ -21,7 +21,7 @@ use hftbacktest::prelude::*;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        eprintln!("usage: hft-runner <feed.npz> <snap.npz> [gate] [qty] [max_pos] [maker_fee] [taker_fee] [output.csv]");
+        eprintln!("usage: hft-runner <feed.npz> <snap.npz> [gate] [qty] [max_pos] [maker_fee] [taker_fee] [output_dir] [signal_file]");
         std::process::exit(1);
     }
     let feed = args[1].clone();
@@ -31,12 +31,43 @@ fn main() {
     let max_pos: f64 = args.get(5).and_then(|v| v.parse().ok()).unwrap_or(0.01);
     let maker_fee: f64 = args.get(6).and_then(|v| v.parse().ok()).unwrap_or(0.00075);
     let taker_fee: f64 = args.get(7).and_then(|v| v.parse().ok()).unwrap_or(0.00075);
-    let output: String = args.get(8).cloned().unwrap_or_else(|| "output.csv".to_string());
+    let output: String = args.get(8).cloned().unwrap_or_else(|| "output".to_string());
+    let signal_file: Option<String> = args.get(9).cloned();
 
     println!(
-        "hft-runner: gate={} qty={} max_pos={} maker={} taker={}",
-        gate, qty, max_pos, maker_fee, taker_fee
+        "hft-runner: gate={} qty={} max_pos={} maker={} taker={}{}",
+        gate, qty, max_pos, maker_fee, taker_fee,
+        signal_file.as_deref().map(|f| format!(" signal_file={}", f)).unwrap_or_default()
     );
+
+    // 信号模式：读外部模型概率信号（{"ts":ms,"prob":p}，按 ts 升序）
+    // 决策 edge = p − 0.5；与 microprice 模式（edge = offset）共用门控逻辑
+    let mut signals: Vec<(i64, f64)> = Vec::new();
+    if let Some(f) = &signal_file {
+        for line in std::fs::read_to_string(f).expect("read signal file").lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            // {"ts":123,"prob":0.7} 简易解析（避免引入 serde_json 依赖面）
+            let ts: i64 = line
+                .split("\"ts\":")
+                .nth(1)
+                .and_then(|s| s.split([',', '}']).next())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or_else(|| panic!("bad signal line: {}", line));
+            let prob: f64 = line
+                .split("\"prob\":")
+                .nth(1)
+                .and_then(|s| s.split(['}', ',']).next())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or_else(|| panic!("bad signal line: {}", line));
+            signals.push((ts * 1_000_000, prob)); // ms → ns
+        }
+        println!("loaded {} model signals", signals.len());
+    }
+    let signal_mode = !signals.is_empty();
+    let mut sig_idx = 0usize;
 
     // BTCUSDT 现货：tick 0.01，lot 0.00001；订单时延常量模型（10ms 进场 + 10ms 响应）
     let latency_model = ConstantLatency::new(10_000_000, 10_000_000);
@@ -81,26 +112,39 @@ fn main() {
         }
         let bid = depth.best_bid() as f64;
         let ask = depth.best_ask() as f64;
-        let bq = depth.bid_qty_at_tick(depth.best_bid_tick());
-        let aq = depth.ask_qty_at_tick(depth.best_ask_tick());
-        let total = bq + aq;
-        if total <= 0.0 {
-            continue;
-        }
-        // 一阶 microprice 偏离（以半价差为单位）
-        let w = bq / total;
-        let micro = w * ask + (1.0 - w) * bid;
-        let mid = (bid + ask) / 2.0;
-        let half = ((ask - bid) * 0.5).max(0.01);
-        let offset = (micro - mid) / half;
+
+        // 决策 edge：信号模式 = p − 0.5（外部模型概率）；microprice 模式 = offset
+        let edge = if signal_mode {
+            let now = hbt.current_timestamp();
+            while sig_idx < signals.len() && signals[sig_idx].0 <= now {
+                sig_idx += 1;
+            }
+            if sig_idx == 0 {
+                continue; // 尚无信号（模型 OOS 窗口之前）
+            }
+            signals[sig_idx - 1].1 - 0.5
+        } else {
+            let bq = depth.bid_qty_at_tick(depth.best_bid_tick());
+            let aq = depth.ask_qty_at_tick(depth.best_ask_tick());
+            let total = bq + aq;
+            if total <= 0.0 {
+                continue;
+            }
+            // 一阶 microprice 偏离（以半价差为单位）
+            let w = bq / total;
+            let micro = w * ask + (1.0 - w) * bid;
+            let mid = (bid + ask) / 2.0;
+            let half = ((ask - bid) * 0.5).max(0.01);
+            (micro - mid) / half
+        };
 
         let position = hbt.position(0);
-        if offset >= gate && position < max_pos {
+        if edge >= gate && position < max_pos {
             hbt.submit_buy_order(0, order_id, ask, qty, TimeInForce::GTC, OrdType::Market, false)
                 .unwrap();
             order_id += 1;
             submitted += 1;
-        } else if offset <= -gate && position > -max_pos {
+        } else if edge <= -gate && position > -max_pos {
             hbt.submit_sell_order(0, order_id, bid, qty, TimeInForce::GTC, OrdType::Market, false)
                 .unwrap();
             order_id += 1;

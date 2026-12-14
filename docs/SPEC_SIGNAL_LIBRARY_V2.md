@@ -271,3 +271,14 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 报告：飞书 https://tcn7swgvyyvm.feishu.cn/docx/XrFldw14ao3wrNxVMt0ck4Dinad ；本地 docs/quality_reports/2026-12-14_alpha_research.md；脚本 scripts/alpha_research.py
 - 诚实警示：AUC 非 PnL（未含费用/执行）；None→0 填充；单日样本；面板含镜像时延档案（内部一致）
 - T3 后续：概率阈值门控（把 AUC 转成选择性交易信号）、Hawkes、DeepLOB
+
+---
+
+## 附：T3 概率门控与执行级复验（2026-12-14 晚）
+
+- 门控单调性（1s）：BTC OOS p≥0.80 → 89.1% 命中（57.3% 覆盖）、p≥0.90 → 93.2%；ETH 迁移 p≥0.90 → 90.6%——CatBoost 置信度校准良好，门控即「更少但更好」
+- 执行级（hftbacktest 信号模式，taker 7.5bps，OOS 7.2h）：gate 0.30 equity **+169.90**（87,850 笔）；gate 0.40 +121.92
+- **延迟敏感性**：信号 +30s 平移 → −3.17（利润全灭）；+60s → +14.56（噪声级）——1s 级 alpha 在 30 秒陈旧度内完全腐坏
+- **方法论发现**：ML 信号模式（外部墙钟信号 + 交易所侧成交）对喂价时延不敏感，等价「即时计算」乐观口径；与 microprice 基线（真时延口径，本地簿驱动）不可直接对比。诚实结论：ML 信号的经济价值需低延迟信号通路（AWS+直连）才能兑现，本地验证到此为止
+- 工具：scripts/alpha_gating.py（门控表+信号导出）、hft-runner 信号模式（第 10 参数信号文件）
+- 证据：docs/quality_reports/2026-12-14_ml_gating_execution.txt、2026-12-14_alpha_gating.md
