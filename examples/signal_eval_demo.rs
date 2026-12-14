@@ -8,10 +8,10 @@ use hft_data_processor::backtest::signal_eval::{
     TopImbalanceToy,
 };
 use hft_data_processor::factors::{
-    BookUpdateImbalance, CompositeAlpha, GatedMicroPrice, MicroPriceCalculator,
-    MultiLevelBookImbalance, MultiLevelOfi, NetPassiveWithdrawal, QueueRaceProbability,
-    RealizedVolJump, SpreadStateCalculator, TakerImbalanceCalculator, TradeIntensityCalculator,
-    TradeSignAutocorrelation, VwapSpreadCalculator,
+    BookUpdateImbalance, CompositeAlpha, GatedMicroPrice, HawkesFlowImbalance,
+    MicroPriceCalculator, MultiLevelBookImbalance, MultiLevelOfi, NetPassiveWithdrawal,
+    QueueRaceProbability, RealizedVolJump, SpreadStateCalculator, TakerImbalanceCalculator,
+    TradeIntensityCalculator, TradeSignAutocorrelation, VwapSpreadCalculator,
 };
 use std::env;
 
@@ -56,6 +56,7 @@ fn main() {
         Box::new(RealizedVolJump::default()),
         Box::new(MultiLevelOfi::default()),
         Box::new(NetPassiveWithdrawal::default()),
+        Box::new(HawkesFlowImbalance::default()),
         Box::new(GatedMicroPrice::default()),
         Box::new(CompositeAlpha::default()),
         Box::new(CompositeAlpha::gated(0.3, "composite_gated_03")),

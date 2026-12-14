@@ -18,13 +18,13 @@ NAMES = [
     "microprice_offset", "obi_l5", "taker_s", "vwap_spread", "queue_race",
     "mlofi_l5", "net_passive_z", "microprice_gated", "spread_z", "trade_intensity_z",
     "trade_sign_acf", "rv_jump_ratio", "book_update_imbalance", "composite_alpha",
-    "top_imbalance",
+    "hawkes_flow", "top_imbalance",
 ]
 
 TOL_FORMULA = 1e-9
 TOL_STATEFUL = float(sys.argv[2]) if len(sys.argv) > 2 else 1e-6
 STATEFUL = {"mlofi_l5", "net_passive_z", "spread_z", "trade_intensity_z",
-            "trade_sign_acf", "rv_jump_ratio", "composite_alpha"}
+            "trade_sign_acf", "rv_jump_ratio", "composite_alpha", "hawkes_flow"}
 
 
 class RollingStats:
@@ -75,6 +75,10 @@ def main():
     passive_nets = deque()
     passive_s = 0.0
     passive_sq = 0.0
+    # HawkesFlowImbalance: tau=2000ms，买卖到达指数核
+    hw_k_buy = 0.0
+    hw_k_sell = 0.0
+    hw_last_ts = None
 
     n = 0
     nan_rows = 0
@@ -197,6 +201,15 @@ def main():
                 var = (passive_sq - np_n * m * m) / (np_n - 1)  # 样本方差 n−1
                 v_passive = (net_v - m) / max(math.sqrt(max(var, 0.0)), 1e-9)
 
+        # hawkes_flow（HawkesFlowImbalance：tau=2000ms 指数核）
+        dt = 0.0 if hw_last_ts is None else float(d["ts"] - hw_last_ts)
+        hw_last_ts = d["ts"]
+        decay = math.exp(-dt / 2000.0)
+        hw_k_buy = hw_k_buy * decay + float(d["buys_last_step"])
+        hw_k_sell = hw_k_sell * decay + float(d["sells_last_step"])
+        hw_total = hw_k_buy + hw_k_sell
+        v_hawkes = (hw_k_buy - hw_k_sell) / hw_total if hw_total >= 1e-9 else None
+
         # composite_alpha（0.30 OBI-L1 + 0.20 OBI-L5 + 0.20 micro + 0.30 taker）
         v_comp = 0.30 * v_top + 0.20 * (v_obi if v_obi is not None else 0.0) \
             + 0.20 * (max(-1.0, min(1.0, v_off)) if v_off is not None else 0.0) \
@@ -209,7 +222,7 @@ def main():
             "net_passive_z": v_passive, "microprice_gated": v_gated,
             "spread_z": v_spread, "trade_intensity_z": v_int, "trade_sign_acf": v_acf,
             "rv_jump_ratio": v_jump, "book_update_imbalance": v_upd,
-            "composite_alpha": v_comp, "top_imbalance": v_top,
+            "composite_alpha": v_comp, "hawkes_flow": v_hawkes, "top_imbalance": v_top,
         }
         for name, pv in py.items():
             rv = r.get(name)
@@ -227,7 +240,7 @@ def main():
             if abs(pv - rv) > tol:
                 fails.append((name, d["ts"], pv, rv))
 
-    print(f"交叉校验（全信号全序列）: {n} 行 × 15 信号，公式型容差 {TOL_FORMULA}、状态型容差 {TOL_STATEFUL}")
+    print(f"交叉校验（全信号全序列）: {n} 行 × {len(NAMES)} 信号，公式型容差 {TOL_FORMULA}、状态型容差 {TOL_STATEFUL}")
     if nan_rows:
         print(f"警告: {nan_rows} 个 NaN/Inf 值")
     if fails:
@@ -235,7 +248,7 @@ def main():
         for name, ts, pv, rv in fails[:10]:
             print(f"  {name} @ts={ts}: python={pv} rust={rv}")
         sys.exit(1)
-    print("全部一致：15 个信号（含滚动状态型）与独立 Python 实现逐值吻合，无 NaN/Inf")
+    print(f"全部一致：{len(NAMES)} 个信号（含滚动状态型）与独立 Python 实现逐值吻合，无 NaN/Inf")
 
 
 if __name__ == "__main__":

@@ -9,10 +9,10 @@ use hft_data_processor::backtest::signal_eval::{
     build_grid, load_events_from_files, EvalConfig, Signal, TopImbalanceToy,
 };
 use hft_data_processor::factors::{
-    BookUpdateImbalance, CompositeAlpha, GatedMicroPrice, MicroPriceCalculator,
-    MultiLevelBookImbalance, MultiLevelOfi, NetPassiveWithdrawal, QueueRaceProbability,
-    RealizedVolJump, SpreadStateCalculator, TakerImbalanceCalculator, TradeIntensityCalculator,
-    TradeSignAutocorrelation, VwapSpreadCalculator,
+    BookUpdateImbalance, CompositeAlpha, GatedMicroPrice, HawkesFlowImbalance,
+    MicroPriceCalculator, MultiLevelBookImbalance, MultiLevelOfi, NetPassiveWithdrawal,
+    QueueRaceProbability, RealizedVolJump, SpreadStateCalculator, TakerImbalanceCalculator,
+    TradeIntensityCalculator, TradeSignAutocorrelation, VwapSpreadCalculator,
 };
 use std::env;
 use std::time::Instant;
@@ -54,6 +54,7 @@ fn main() {
     let mut jump = RealizedVolJump::default();
     let mut upd = BookUpdateImbalance::default();
     let mut composite = CompositeAlpha::default();
+    let mut hawkes = HawkesFlowImbalance::default();
     let mut toy = TopImbalanceToy;
 
     let mut out = String::new();
@@ -73,6 +74,7 @@ fn main() {
             jump.update(row),
             upd.update(row),
             composite.update(row),
+            hawkes.update(row),
             toy.update(row),
         ];
         if i % sample_every != 0 {

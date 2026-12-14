@@ -293,3 +293,14 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 附带发现：gate 0.20（多交易）优于 0.30（趋势日）
 - 适用边界：限于「taker + 仓位上限 + 趋势日」结构；分级的预期价值场景（maker/做市/多信号组合）留 AWS 阶段验证
 - 证据：docs/quality_reports/2026-12-14_confidence_sizing.txt；hft-runner 第 11 参数 sizing（fixed/linear/quad）
+
+---
+
+## 附：T3-3 Hawkes 自激发流失衡（2026-12-15）
+
+- 新因子 hawkes_flow：买卖到达指数核（τ=2000ms）失衡 ∈ (−1,1)，一阶核近似（MLE 分支比估计留后续）
+- 24h 双币：BTC 0.738@100ms / 0.697@1s；ETH 0.720 / 0.673——跨币稳定，中坚梯队
+- 正交性研究（Spearman，1h）：hawkes×taker_s ρ=+0.755（增量=时序记忆结构）；簿族冗余簇确认（microprice≡queue_race≡top_imbalance ρ=1.000、composite 0.92、obi_l5 0.87）——ML 面板可降维去重
+- 定位裁决：作为 ML 特征面板特征（taker 类增强），非独立信号
+- 验证：196/196 单测、16 信号全序列 Rust/Python 交叉校验一致
+- 证据：docs/quality_reports/2026-12-15_hawkes_factor.txt、2026-12-15_factor_orthogonality.md、2026-12-15_hawkes_24h_{BTCUSDT,ETHUSDT}.md
