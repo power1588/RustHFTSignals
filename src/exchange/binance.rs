@@ -6,7 +6,7 @@ use futures_util::{stream::{SplitSink, SplitStream}, StreamExt, SinkExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
     connect_async,
-    tungstenite::{protocol::Message, http::Request},
+    tungstenite::{client::IntoClientRequest, protocol::Message},
     MaybeTlsStream, WebSocketStream,
 };
 use url::Url;
@@ -51,11 +51,14 @@ impl BinanceWebSocketClient {
 
         while attempts < self.retry_config.max_attempts {
             let url = self.build_url()?;
-            let request = Request::builder()
-                .uri(url.as_str())
-                .header("User-Agent", "HFT-Signal-Generator/1.0")
-                .body(())
+            // 标准 IntoClientRequest 会补全 Host/Upgrade 等握手头（手工 builder 会缺 Host 导致握手失败）
+            let mut request = url
+                .as_str()
+                .into_client_request()
                 .map_err(|e| HftError::Connection(format!("Failed to build request: {}", e)))?;
+            request
+                .headers_mut()
+                .insert("User-Agent", "HFT-Signal-Generator/1.0".parse().unwrap());
 
             let connect_future = connect_async(request);
             match timeout(Duration::from_secs(10), connect_future).await {

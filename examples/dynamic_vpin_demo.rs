@@ -51,7 +51,7 @@ impl DynamicVPINDemo {
             vpin_calculator: VPINCalculator::new(
                 bucket_config,
                 30, // 使用30个桶
-                hft_data_processor::factors::TradeClassificationMethod::TradeDirection
+                hft_data_processor::factors::vpin::TradeClassificationMethod::TradeDirection
             ),
             stats: DemoStats::default(),
             last_output: None,

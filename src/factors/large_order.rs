@@ -47,7 +47,7 @@ impl Default for LargeOrderConfig {
             rolling_window_ms: 60000,          // 1分钟滚动窗口
             small_order_threshold: 10000.0,    // 1万美元
             medium_order_threshold: 100000.0,  // 10万美元
-            large_order_threshold: 500000.0,   // 50万美元
+            large_order_threshold: 100000.0,   // 10万美元（修复：原 50 万为复制错误）
             mega_order_threshold: 500000.0,    // 50万美元以上
         }
     }
@@ -673,13 +673,13 @@ mod tests {
     fn test_order_type_classification() {
         let calculator = LargeOrderCalculator::with_defaults();
         
-        // 测试大单
+        // 测试大单（25 万美元：落在 10万-50万 档）
         let market_data_large = MarketData::new_trade(
             "BTCUSDT".to_string(),
             "binance".to_string(),
             "12345".to_string(),
             50000.0,
-            0.5, // 25000美元，超过大单阈值
+            5.0, // 250000美元
             false,
             123456789,
         );
@@ -688,13 +688,13 @@ mod tests {
         assert!(trade.is_some());
         assert_eq!(trade.unwrap().order_type, OrderType::Large);
         
-        // 测试超大单
+        // 测试超大单（60 万美元：超过 50万 档）
         let market_data_mega = MarketData::new_trade(
             "BTCUSDT".to_string(),
             "binance".to_string(),
             "12346".to_string(),
             50000.0,
-            3.0, // 150000美元，超过超大单阈值
+            12.0, // 600000美元
             false,
             123456790,
         );

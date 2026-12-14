@@ -84,7 +84,7 @@ impl ComprehensiveFactorsSystem {
             vpin_calculator: VPINCalculator::new(
                 vpin_config,
                 25,
-                hft_data_processor::factors::TradeClassificationMethod::TradeDirection
+                hft_data_processor::factors::vpin::TradeClassificationMethod::TradeDirection
             ),
             price_impact_calculator: PriceImpactCalculator::with_defaults(),
             liquidity_calculator: LiquidityCalculator::with_defaults(),

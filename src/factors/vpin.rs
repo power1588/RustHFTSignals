@@ -553,8 +553,9 @@ mod tests {
         bucket.total_volume = 100.0;
         
         assert!(bucket.is_full());
-        assert_eq!(bucket.volume_imbalance(), 20.0);
-        assert_eq!(bucket.buy_ratio(), 0.6);
+        // 语义：相对不平衡比例 |buy−sell|/total ∈ [0,1]（非旧的绝对差）
+        assert!((bucket.volume_imbalance() - 0.2).abs() < 1e-12);
+        assert!((bucket.buy_ratio() - 0.6).abs() < 1e-12);
         assert_eq!(bucket.fill_ratio(), 1.0);
     }
 

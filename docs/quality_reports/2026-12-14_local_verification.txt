@@ -1,0 +1,20 @@
+# 高频指标计算本地验证报告（2026-12-14）
+
+套件：scripts/verify_local.sh（可在 AWS 复跑：传入采集 JSONL 即可）
+
+1. 全量测试：194/194 通过（lib 193 + mock WS 集成 1）——项目史上首次全绿
+2. 确定性：同数据两次评估报告逐字节一致（MD5 4d40af7c763506eaffc69a8d7c405e34）
+3. 性能基准（release，1h BTCUSDT 30.2 万事件）：
+   - 数据装载 48.7 万事件/s；网格构建 72.5 万行/s
+   - 16 信号逐行合计 0.59µs/行 → 单核 168 万行/s；相对 250ms 网格 4 行/s 的需求余量 42 万倍
+4. 数值交叉校验：microprice/obi_l5/taker/vwap/queue_race 与独立 Python 实现逐值吻合（容差 1e-9，含下限守卫语义）
+
+本次顺手修复（验证门障）：
+- 4 个存量示例的 TradeClassificationMethod 旧路径（E0433）
+- ofi_demo 调用不存在的 reset()、redis_subscriber_demo 缺 StreamExt 导入
+- large_order 阈值复制错误（large/mega 均为 50 万 → 按文档语义 10 万/50 万）+ 测试金额对齐档位
+- vpin volume_imbalance 旧语义断言（绝对差 → 相对比例）
+- redis 重连测试环境敏感断言（DNS 行为差异，接受重试耗尽或 PING 阶段失败）
+- BinanceWebSocketClient 手工握手请求缺 Host 头 → mock WS 集成测试修复（改用 into_client_request）
+
+已知无害现象：短窗口成交修剪存在 1e-12 级浮点负体积残差，全部被分母下限守卫兜住（交叉校验中验证）。

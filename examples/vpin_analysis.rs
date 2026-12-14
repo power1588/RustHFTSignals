@@ -54,7 +54,7 @@ impl VPINAnalysisMonitor {
             vpin_calculator: VPINCalculator::new(
                 vpin_config,
                 20, // 20个桶，10个桶开始计算
-                hft_data_processor::factors::TradeClassificationMethod::TradeDirection
+                hft_data_processor::factors::vpin::TradeClassificationMethod::TradeDirection
             ),
             total_trades: 0,
             start_time: None,

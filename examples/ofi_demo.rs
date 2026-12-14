@@ -74,9 +74,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sleep(Duration::from_millis(300)).await;
     }
 
-    // 重置计算器状态
-    ofi_calculator.reset();
-    
     // 重新设置订单簿
     if let Ok(_) = ofi_calculator.calculate(&order_book).await {
         info!("📈 重新设置订单簿");
@@ -109,9 +106,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sleep(Duration::from_millis(300)).await;
     }
 
-    // 重置计算器状态
-    ofi_calculator.reset();
-    
     // 重新设置订单簿
     if let Ok(_) = ofi_calculator.calculate(&order_book).await {
         info!("📈 重新设置订单簿");

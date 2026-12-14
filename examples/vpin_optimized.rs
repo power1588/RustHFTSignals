@@ -63,12 +63,12 @@ impl OptimizedVPINMonitor {
             vpin_small: VPINCalculator::new(
                 small_config,
                 30,
-                hft_data_processor::factors::TradeClassificationMethod::TradeDirection
+                hft_data_processor::factors::vpin::TradeClassificationMethod::TradeDirection
             ),
             vpin_optimized: VPINCalculator::new(
                 optimized_config,
                 25,
-                hft_data_processor::factors::TradeClassificationMethod::TradeDirection
+                hft_data_processor::factors::vpin::TradeClassificationMethod::TradeDirection
             ),
             total_trades: 0,
             start_time: None,
