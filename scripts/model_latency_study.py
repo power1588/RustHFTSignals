@@ -103,23 +103,33 @@ class NumpyLogit:
     def fit(self, X, y, t0=None):
         self.mu = X.mean(0)
         self.sd = X.std(0) + 1e-9
-        Z = (X - self.mu) / self.sd
+        Z = np.clip((X - self.mu) / self.sd, -8.0, 8.0)  # 截断防极端特征值
         n, d = Z.shape
         self.w = np.zeros(d)
         self.b = 0.0
         for _ in range(self.epochs):
-            p = 1.0 / (1.0 + np.exp(-(Z @ self.w + self.b)))
+            p = _sigmoid(Z @ self.w + self.b)
             g = Z.T @ (p - y) / n
             self.w -= self.lr * (g + self.l2 * self.w)
             self.b -= self.lr * (p - y).mean()
         return self
 
     def predict_proba_row(self, row):
-        z = ((row - self.mu) / self.sd) @ self.w + self.b
-        return 1.0 / (1.0 + np.exp(-z))
+        z = np.clip(((row - self.mu) / self.sd) @ self.w + self.b, -30.0, 30.0)
+        return _sigmoid(z)
 
     def predict_proba_batch(self, X):
-        return 1.0 / (1.0 + np.exp(-(((X - self.mu) / self.sd) @ self.w + self.b)))
+        return _sigmoid(np.clip(((X - self.mu) / self.sd) @ self.w + self.b, -30.0, 30.0))
+
+
+def _sigmoid(z):
+    """数值稳定 sigmoid。"""
+    out = np.empty_like(z, dtype=np.float64)
+    pos = z >= 0
+    out[pos] = 1.0 / (1.0 + np.exp(-z[pos]))
+    ez = np.exp(z[~pos])
+    out[~pos] = ez / (1.0 + ez)
+    return out
 
 
 def main():
