@@ -412,7 +412,7 @@ fn count_level_changes(old: &[(f64, f64)], new: &[(f64, f64)]) -> u64 {
 pub fn horizon_label(rows: &[GridRow], cfg: &EvalConfig, horizon: i64, idx: usize) -> Option<i64> {
     let row = rows.get(idx)?;
     let target_ts = row.ts + horizon;
-    let future = rows.iter().skip(idx + 1).find(|r| r.ts >= target_ts)?;
+    let future = future_row(rows, target_ts, idx)?;
     let diff = future.mid - row.mid;
     let thr = cfg.label_threshold_half_spread * row.spread;
     if diff > thr {
@@ -428,10 +428,14 @@ pub fn horizon_label(rows: &[GridRow], cfg: &EvalConfig, horizon: i64, idx: usiz
 fn future_mid(rows: &[GridRow], horizon: i64, idx: usize) -> Option<f64> {
     let row = rows.get(idx)?;
     let target_ts = row.ts + horizon;
-    rows.iter()
-        .skip(idx + 1)
-        .find(|r| r.ts >= target_ts)
-        .map(|r| r.mid)
+    future_row(rows, target_ts, idx).map(|r| r.mid)
+}
+
+/// idx 之后第一条 ts >= target_ts 的行（rows 按 ts 有序，二分查找）
+fn future_row(rows: &[GridRow], target_ts: i64, idx: usize) -> Option<&GridRow> {
+    let start = idx + 1;
+    let pos = start + rows[start..].partition_point(|r| r.ts < target_ts);
+    rows.get(pos)
 }
 
 /// 单信号单 horizon 的指标
