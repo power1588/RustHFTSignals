@@ -282,3 +282,14 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - **方法论发现**：ML 信号模式（外部墙钟信号 + 交易所侧成交）对喂价时延不敏感，等价「即时计算」乐观口径；与 microprice 基线（真时延口径，本地簿驱动）不可直接对比。诚实结论：ML 信号的经济价值需低延迟信号通路（AWS+直连）才能兑现，本地验证到此为止
 - 工具：scripts/alpha_gating.py（门控表+信号导出）、hft-runner 信号模式（第 10 参数信号文件）
 - 证据：docs/quality_reports/2026-12-14_ml_gating_execution.txt、2026-12-14_alpha_gating.md
+
+---
+
+## 附：T3 置信度仓位分级实验（2026-12-14 晚）
+
+- P2-8 遗留假设「复合/模型信号的真实价值在幅值分级（仓位）」的执行层裁决：**不支持（本结构内）**
+- 数据（OOS 7.2h，信号模式，taker 7.5bps）：gate 0.20 fixed +187.45 > linear +180.66 > quad +165.80；gate 0.30 同序——分级一致降低 equity
+- 机制：仓位饱和动力学——固定量快速打满 ±0.01 上限后全程满仓吃趋势；分级量使平均仓位滞后信号。费率无规模效应，分级只改暴露节奏
+- 附带发现：gate 0.20（多交易）优于 0.30（趋势日）
+- 适用边界：限于「taker + 仓位上限 + 趋势日」结构；分级的预期价值场景（maker/做市/多信号组合）留 AWS 阶段验证
+- 证据：docs/quality_reports/2026-12-14_confidence_sizing.txt；hft-runner 第 11 参数 sizing（fixed/linear/quad）

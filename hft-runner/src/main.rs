@@ -33,6 +33,8 @@ fn main() {
     let taker_fee: f64 = args.get(7).and_then(|v| v.parse().ok()).unwrap_or(0.00075);
     let output: String = args.get(8).cloned().unwrap_or_else(|| "output".to_string());
     let signal_file: Option<String> = args.get(9).cloned();
+    // 信号模式仓位分级：fixed（固定量）| linear（qty×|edge|/0.5）| quad（平方）
+    let sizing: String = args.get(10).cloned().unwrap_or_else(|| "fixed".to_string());
 
     println!(
         "hft-runner: gate={} qty={} max_pos={} maker={} taker={}{}",
@@ -139,13 +141,23 @@ fn main() {
         };
 
         let position = hbt.position(0);
+        // 置信度仓位分级（仅信号模式）：交易量随 |p−0.5| 线性/平方缩放
+        let qty_t = if signal_mode {
+            match sizing.as_str() {
+                "linear" => qty * (edge.abs() / 0.5).min(1.0),
+                "quad" => qty * ((edge.abs() / 0.5).powi(2)).min(1.0),
+                _ => qty,
+            }
+        } else {
+            qty
+        };
         if edge >= gate && position < max_pos {
-            hbt.submit_buy_order(0, order_id, ask, qty, TimeInForce::GTC, OrdType::Market, false)
+            hbt.submit_buy_order(0, order_id, ask, qty_t, TimeInForce::GTC, OrdType::Market, false)
                 .unwrap();
             order_id += 1;
             submitted += 1;
         } else if edge <= -gate && position > -max_pos {
-            hbt.submit_sell_order(0, order_id, bid, qty, TimeInForce::GTC, OrdType::Market, false)
+            hbt.submit_sell_order(0, order_id, bid, qty_t, TimeInForce::GTC, OrdType::Market, false)
                 .unwrap();
             order_id += 1;
             submitted += 1;
