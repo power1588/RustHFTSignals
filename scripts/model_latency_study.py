@@ -107,19 +107,23 @@ class NumpyLogit:
         n, d = Z.shape
         self.w = np.zeros(d)
         self.b = 0.0
+        # einsum 而非 @：绕开 BLAS（macOS Accelerate）在 denormal 输入上的
+        # 假性 divide-by-zero 警告（实测良性，但需 -W error 干净通过）
         for _ in range(self.epochs):
-            p = _sigmoid(Z @ self.w + self.b)
-            g = Z.T @ (p - y) / n
+            p = _sigmoid(np.einsum("ij,j->i", Z, self.w) + self.b)
+            g = np.einsum("ij,i->j", Z, p - y) / n
             self.w -= self.lr * (g + self.l2 * self.w)
             self.b -= self.lr * (p - y).mean()
+        assert np.isfinite(self.w).all() and np.isfinite(self.b), "logit fit 未收敛（权重非有限）"
         return self
 
     def predict_proba_row(self, row):
-        z = np.clip(((row - self.mu) / self.sd) @ self.w + self.b, -30.0, 30.0)
+        z = np.clip(np.einsum("j,j->", np.clip((row - self.mu) / self.sd, -8.0, 8.0), self.w) + self.b, -30.0, 30.0)
         return _sigmoid(z)
 
     def predict_proba_batch(self, X):
-        return _sigmoid(np.clip(((X - self.mu) / self.sd) @ self.w + self.b, -30.0, 30.0))
+        Z = np.clip((X - self.mu) / self.sd, -8.0, 8.0)
+        return _sigmoid(np.clip(np.einsum("ij,j->i", Z, self.w) + self.b, -30.0, 30.0))
 
 
 def _sigmoid(z):
