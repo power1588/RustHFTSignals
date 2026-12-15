@@ -35,6 +35,9 @@ fn main() {
     let signal_file: Option<String> = args.get(9).cloned();
     // 信号模式仓位分级：fixed（固定量）| linear（qty×|edge|/0.5）| quad（平方）
     let sizing: String = args.get(10).cloned().unwrap_or_else(|| "fixed".to_string());
+    // 双层组合（T5-2）：regime 文件（{"ts","regime":-1|0|1}）+ 方向基线敞口量 bias_qty
+    let regime_file: Option<String> = args.get(11).cloned();
+    let bias_qty: f64 = args.get(12).and_then(|v| v.parse().ok()).unwrap_or(0.0);
 
     println!(
         "hft-runner: gate={} qty={} max_pos={} maker={} taker={}{}",
@@ -70,6 +73,33 @@ fn main() {
     }
     let signal_mode = !signals.is_empty();
     let mut sig_idx = 0usize;
+
+    // regime 状态序列（变化点导出，按 ts 升序）
+    let mut regimes: Vec<(i64, i8)> = Vec::new();
+    if let Some(f) = &regime_file {
+        for line in std::fs::read_to_string(f).expect("read regime file").lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let ts: i64 = line
+                .split("\"ts\":")
+                .nth(1)
+                .and_then(|s| s.split([',', '}']).next())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or_else(|| panic!("bad regime line: {}", line));
+            let r: i8 = line
+                .split("\"regime\":")
+                .nth(1)
+                .and_then(|s| s.split(['}', ',']).next())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or_else(|| panic!("bad regime line: {}", line));
+            regimes.push((ts * 1_000_000, r));
+        }
+        println!("loaded {} regime changes", regimes.len());
+    }
+    let mut reg_idx = 0usize;
+    let mut cur_regime: i8 = 0;
 
     // BTCUSDT 现货：tick 0.01，lot 0.00001；订单时延常量模型（10ms 进场 + 10ms 响应）
     let latency_model = ConstantLatency::new(10_000_000, 10_000_000);
@@ -141,6 +171,12 @@ fn main() {
         };
 
         let position = hbt.position(0);
+        // 推进 regime 状态（变化点序列）
+        let now_ns = hbt.current_timestamp();
+        while reg_idx < regimes.len() && regimes[reg_idx].0 <= now_ns {
+            cur_regime = regimes[reg_idx].1;
+            reg_idx += 1;
+        }
         // 置信度仓位分级（仅信号模式）：交易量随 |p−0.5| 线性/平方缩放
         let qty_t = if signal_mode {
             match sizing.as_str() {
@@ -161,6 +197,28 @@ fn main() {
                 .unwrap();
             order_id += 1;
             submitted += 1;
+        }
+        // 双层组合（T5-2）：慢层 regime 定方向基线敞口——趋势态主动向对应方向
+        // 建仓至 bias_qty，快层信号在 [−max_pos, +max_pos] 内照常叠加
+        if bias_qty > 0.0 {
+            if cur_regime == -1 && position > -bias_qty {
+                // 距目标 −bias 的缺口（正数），单步最多补 qty
+                let need = (position + bias_qty).min(qty);
+                if need > 0.0 {
+                    hbt.submit_sell_order(0, order_id, bid, need, TimeInForce::GTC, OrdType::Market, false)
+                        .unwrap();
+                    order_id += 1;
+                    submitted += 1;
+                }
+            } else if cur_regime == 1 && position < bias_qty {
+                let need = (bias_qty - position).min(qty).max(0.0);
+                if need > 0.0 {
+                    hbt.submit_buy_order(0, order_id, ask, need, TimeInForce::GTC, OrdType::Market, false)
+                        .unwrap();
+                    order_id += 1;
+                    submitted += 1;
+                }
+            }
         }
         hbt.clear_inactive_orders(Some(0));
     }

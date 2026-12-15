@@ -329,3 +329,14 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 正确集成 = 双层组合：慢层（可观测 regime）定方向基线敞口与持有；快层（1s 信号）做入场计时——hft-runner 加 regime 偏置参数为下一 ticket
 - 数据限制：单日、震荡为主，统计功效不足，需多日采集复验
 - 证据：docs/quality_reports/2026-12-15_regime_study.md；工具 scripts/regime_study.py、regime_gate_signals.py
+
+---
+
+## 附：T5-2 双层组合执行实验（2026-12-15 晚）
+
+- 结构：慢层尾随 ER 状态（趋势态主动建方向基线敞口 bias=0.005）+ 快层 1s 信号叠加；hft-runner 第 12/13 参数（regime 文件 + 偏置量）
+- 结果（OOS 7.2h，gate 0.20）：基线 +187.45（114,890 笔）> 双层 W=120s +174.28 > 双层 W=60s +154.54（261,094 笔、费用 ×2.3）
+- 负结果归因：偏置层与回撤计时的信号层互搏——趋势中快层回撤入场、偏置层卖回，churn 消耗趋势收益；**趋势敞口已是现有设计的涌现属性**（仓位饱和钉死在趋势方向）
+- 规律确认：7.5bps taker 下，一切「增加交易次数」的叠加（仓位分级/regime 门控/regime 偏置）均输给简单基线（本日）
+- regime 层真正用武：maker 执行、频繁翻仓震荡日、长 horizon——超出单日数据，归 AWS 多日阶段
+- 证据：docs/quality_reports/2026-12-15_two_layer_execution.txt；工具 scripts/export_regime_series.py、hft-runner 双层参数
