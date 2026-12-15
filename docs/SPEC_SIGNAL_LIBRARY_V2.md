@@ -340,3 +340,14 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 规律确认：7.5bps taker 下，一切「增加交易次数」的叠加（仓位分级/regime 门控/regime 偏置）均输给简单基线（本日）
 - regime 层真正用武：maker 执行、频繁翻仓震荡日、长 horizon——超出单日数据，归 AWS 多日阶段
 - 证据：docs/quality_reports/2026-12-15_two_layer_execution.txt；工具 scripts/export_regime_series.py、hft-runner 双层参数
+
+---
+
+## 附：T6 执行级费后口径修正 + maker 实验（2026-12-15 深夜）【重要修正】
+
+- 口径错误纠正：hftbacktest balance 列不含手续费（实验判定：taker 费 0 与 7.5bps 两跑 balance 逐位相同）；此前执行级 equity 均为费前毛利，统一改为净 equity = balance + 仓位×价 − fee
+- 净口径（OOS 7.2h，gate 0.20）：taker 7.5bps 净 −3,908.85（毛 +187.45/费 4,096）；taker 0 净 +187.45；maker 0 真时延 −49.35；maker 0 低时延(100ms) 净 −25.17（毛利本身 −7.73，逆选择）；maker 7.5bps 低时延 −100.13
+- 裁决：taker 毛利真实（0.45bp/边）但任何正费率吞噬之；maker 毛利为负（成交即被穿过），费率归零也救不回；与 M3 原始「被费用磨平」结论一致，此前 T3-T5 报告的正 equity 系口径错误
+- 相对比较结论（gate/分级/双层同费率对照组）不受影响
+- 盈利必要条件：毛收益率 ≥ 每边费率×2 或费率 ≤ ~0.4bp + 低时延通路——AWS 阶段目标，先查真实费率结构
+- 证据：docs/quality_reports/2026-12-15_fee_correction_maker.txt

@@ -36,8 +36,15 @@ fn main() {
     // 信号模式仓位分级：fixed（固定量）| linear（qty×|edge|/0.5）| quad（平方）
     let sizing: String = args.get(10).cloned().unwrap_or_else(|| "fixed".to_string());
     // 双层组合（T5-2）：regime 文件（{"ts","regime":-1|0|1}）+ 方向基线敞口量 bias_qty
-    let regime_file: Option<String> = args.get(11).cloned();
+    let regime_file: Option<String> = args
+        .get(11)
+        .cloned()
+        .filter(|s| !s.is_empty() && s != "none" && s != "-");
     let bias_qty: f64 = args.get(12).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    // 执行模式（T6）：taker（默认，市价吃单）| maker（信号触发改挂最优价限价单，
+    // 享受 maker 费率；排队成交由 ProbQueueModel 模拟）
+    let exec_mode: String = args.get(13).cloned().unwrap_or_else(|| "taker".to_string());
+    let maker_exec = exec_mode == "maker";
 
     println!(
         "hft-runner: gate={} qty={} max_pos={} maker={} taker={}{}",
@@ -131,6 +138,10 @@ fn main() {
     let mut order_id: u64 = 1;
     let mut submitted = 0u64;
     let mut i = 0u64;
+    // maker 模式状态机：至多一张工作挂单（working_id==0 表示无）
+    let mut working_id: u64 = 0;
+    let mut working_side: i8 = 0;
+    let mut working_price: f64 = 0.0;
 
     // 25ms 决策周期（ns）
     while ElapseResult::Ok == hbt.elapse(25_000_000).unwrap() {
@@ -187,7 +198,49 @@ fn main() {
         } else {
             qty
         };
-        if edge >= gate && position < max_pos {
+        if maker_exec {
+            // ── maker 执行（T6）─ 信号触发挂最优价限价单，排队成交 ──
+            // 期望方向：信号 edge + 仓位上限
+            let desired: i8 = if edge >= gate && position < max_pos {
+                1
+            } else if edge <= -gate && position > -max_pos {
+                -1
+            } else {
+                0
+            };
+            if working_id != 0 {
+                // 翻向 → 撤；报价离开 touch ≥1 tick → 改价回 touch
+                let flip = desired != working_side;
+                let off_touch = if working_side == 1 {
+                    (bid - working_price).abs() >= 0.01
+                } else {
+                    (ask - working_price).abs() >= 0.01
+                };
+                if flip {
+                    let _ = hbt.cancel(0, working_id, false);
+                    working_id = 0;
+                } else if off_touch && desired != 0 {
+                    let px = if working_side == 1 { bid } else { ask };
+                    let _ = hbt.modify(0, working_id, px, qty_t, false);
+                    working_price = px;
+                }
+            }
+            if working_id == 0 && desired != 0 {
+                let (px, is_buy) = if desired == 1 { (bid, true) } else { (ask, false) };
+                if is_buy {
+                    hbt.submit_buy_order(0, order_id, px, qty_t, TimeInForce::GTC, OrdType::Limit, false)
+                        .unwrap();
+                } else {
+                    hbt.submit_sell_order(0, order_id, px, qty_t, TimeInForce::GTC, OrdType::Limit, false)
+                        .unwrap();
+                }
+                working_id = order_id;
+                working_side = desired;
+                working_price = px;
+                order_id += 1;
+                submitted += 1;
+            }
+        } else if edge >= gate && position < max_pos {
             hbt.submit_buy_order(0, order_id, ask, qty_t, TimeInForce::GTC, OrdType::Market, false)
                 .unwrap();
             order_id += 1;
