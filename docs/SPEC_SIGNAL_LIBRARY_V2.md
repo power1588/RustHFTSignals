@@ -363,3 +363,14 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 次要：短动量 250ms 有真实信号（0.786）；taker 流类弱（0.62~0.69）
 - 增量方向裁决：不是更多特征/更深模型，而是更长持仓周期+低费率、未见信息源（fapi 合约族，被网络阻断）、通路降时延
 - 证据：docs/quality_reports/2026-12-16_prediction_study.md；云文档 YpPhdgk57o4NAJxWQF6cYf0Vnbb
+
+---
+
+## 附：调研：趋势敞口 × 高频做市摆单（2026-12-16）
+
+- 结论：结构成立（业界标准 skew_inv + skew_sig 报价、nautilus 参考实现、Cartea-Wang/Fodra-Barros 学术解）；但稳定盈利的经验边界清晰——Hyperliquid 1.48 亿 maker 填单实测费前 −0.5bp@60s/费后 −2.0bp；CEX 实测净 −1bp/fill
+- 关键警示（泄漏论文）：signal skew 暴露预测，完美漂移信号对 dealer 可能为零——趋势敞口应做进库存/目标仓位而非报价偏移（修正 T5-2 的设计路径）
+- 与本机互证：maker v1 毛利 −0.63bp/fill ≈ HYV −0.5bp；OBI 区分填单质量 0.5bp ≈ T8 顶档失衡单源结论
+- 判定：Binance 现货 7.5bps maker 下直接不可行；0/返佣费率 + 双边库存偏移 + OBI 填单门控（对手盘识别：清算对手 +2bp@1s）+ post-only 护栏 = 唯一有正期望假设组合，AWS 阶段最小验证项
+- 8 个外部来源逐句引用并附原文证据（grounded-citations 流程）；云文档 SHXLdV93loePbVxPnT5cMhvInwg
+- 证据：docs/quality_reports/2026-12-16_trend_mm_research.md
