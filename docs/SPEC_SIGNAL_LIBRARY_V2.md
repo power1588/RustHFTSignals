@@ -374,3 +374,16 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 判定：Binance 现货 7.5bps maker 下直接不可行；0/返佣费率 + 双边库存偏移 + OBI 填单门控（对手盘识别：清算对手 +2bp@1s）+ post-only 护栏 = 唯一有正期望假设组合，AWS 阶段最小验证项
 - 8 个外部来源逐句引用并附原文证据（grounded-citations 流程）；云文档 SHXLdV93loePbVxPnT5cMhvInwg
 - 证据：docs/quality_reports/2026-12-16_trend_mm_research.md
+
+---
+
+## 附：毒流识别与无毒流捕获方案（2026-12-16）
+
+- 毒流判定基准 = markout；分类六类（延迟套利/知情流/剥头皮/掉期套利/协调对冲/薄市场大单），多数零售流无毒
+- 「快就是钱」= 传播链竞速（7 步：feed→接收→决策→发单→校验→入簿）；非 colo 打不赢直接竞速但可赢跨所 lead-lag 窗口
+- 三层防御：事前门控（VPIN 体钟失衡新增模块 + 既有 obi/hawkes/net_passive_z）+ 事中撤单竞速（跨所信号）+ 事后逐笔 markout 在线校准
+- 吃无毒流四手段：清算对手时机（+2bp@1s）、OBI 同侧挂单、队列深一档 join、流分割定价
+- 方向性信息全放库存端（skew_inv），signal skew 最小化（防泄漏）
+- 落地路径五步（VPIN 模块→markout 标注器→状态机回测→跨所 lead-lag→0/返佣市场选型）；方案未实施，增益引用外部经验常数
+- 9 个外部来源逐句引用附原文证据；云文档 OrDzdYzEjoSzc7xW0gJc3PL8nxN
+- 证据：docs/quality_reports/2026-12-16_toxic_flow_defense.md
