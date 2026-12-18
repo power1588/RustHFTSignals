@@ -17,8 +17,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const DEFAULT_WS_BASE = 'wss://data-stream.binance.vision';
-const DEFAULT_REST_BASE = 'https://data-api.binance.vision';
+const DEFAULT_WS_BASE_SPOT = 'wss://data-stream.binance.vision';
+const DEFAULT_REST_BASE_SPOT = 'https://data-api.binance.vision';
+const DEFAULT_WS_BASE_FUT = 'wss://fstream.binance.com';
+const DEFAULT_REST_BASE_FUT = 'https://fapi.binance.com';
 const args = process.argv.slice(2);
 const mode = args[0];
 
@@ -51,25 +53,29 @@ class RotatingWriter {
   close() { if (this.fd !== null) fs.closeSync(this.fd); }
 }
 
-async function fetchRestSnapshot(writer, symbol) {
+async function fetchRestSnapshot(writer, symbol, market) {
   // REST 全深度快照引导（修 WS-only 深层盲区，见 SPEC P2-5 验收）：
-  // 写为 <sym>@depth5000rest 行，下游 Ev 解析按快照处理（含 lastUpdateId）
-  const restBase = process.env.BINANCE_REST_BASE || DEFAULT_REST_BASE;
-  const url = `${restBase}/api/v3/depth?symbol=${symbol}&limit=5000`;
+  // 写为 <sym>@depthRest 行（spot limit=5000 / futures limit=1000），下游按快照处理
+  const restBase = process.env.BINANCE_REST_BASE ||
+    (market === 'futures' ? DEFAULT_REST_BASE_FUT : DEFAULT_REST_BASE_SPOT);
+  const depthPath = market === 'futures' ? '/fapi/v1/depth?symbol=' : '/api/v3/depth?symbol=';
+  const limit = market === 'futures' ? 1000 : 5000;
+  const url = `${restBase}${depthPath}${symbol}&limit=${limit}`;
   try {
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const depth = await resp.json();
     if (!depth.lastUpdateId || !depth.bids) throw new Error('malformed depth payload');
-    writer.writeLine(Date.now(), `${symbol.toLowerCase()}@depth5000rest`, JSON.stringify(depth));
+    writer.writeLine(Date.now(), `${symbol.toLowerCase()}@depthRest`, JSON.stringify(depth));
     console.log(`[bootstrap] REST depth snapshot written (lastUpdateId=${depth.lastUpdateId}, ${depth.bids.length}+${depth.asks.length} levels)`);
   } catch (e) {
     console.error(`[${Date.now()}] REST bootstrap failed (continuing WS-only): ${e.message}`);
   }
 }
 
-async function record(symbol, outdir, minutes) {
-  const wsBase = process.env.BINANCE_WS_BASE || DEFAULT_WS_BASE;
+async function record(symbol, outdir, minutes, market = 'spot') {
+  const wsBase = process.env.BINANCE_WS_BASE ||
+    (market === 'futures' ? DEFAULT_WS_BASE_FUT : DEFAULT_WS_BASE_SPOT);
   const sym = symbol.toLowerCase();
   const streams = `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade`;
   const url = `${wsBase}/stream?streams=${streams}`;
@@ -79,7 +85,7 @@ async function record(symbol, outdir, minutes) {
   const counts = {};
   let lastFlush = nowMs(), lastReport = nowMs(), backoff = 10000;
 
-  console.log(`recording ${streams} -> ${outdir}/${symbol}_HOUR.jsonl`);
+  console.log(`recording ${streams} (${market}) -> ${outdir}/${symbol}_HOUR.jsonl`);
   console.log(`endpoint: ${url}`);
 
   while (nowMs() < deadline) {
@@ -106,7 +112,7 @@ async function record(symbol, outdir, minutes) {
       };
     });
     console.log(`[${nowMs()}] connected`);
-    await fetchRestSnapshot(writer, symbol);
+    await fetchRestSnapshot(writer, symbol, market);
     await Promise.race([closed, stopped, sleepUntil(deadline)]);
     try { ws.close(); } catch {}
     if (nowMs() >= deadline) break;
@@ -125,20 +131,27 @@ function report(counts, writer, t0) {
 }
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
-function sleepUntil(ts) { return new Promise((r) => setTimeout(r, Math.max(0, ts - nowMs()))); }
+// 注意：setTimeout(…, Infinity) 在 Node 中被钳为 1ms 立即触发——无限期必须直接挂起
+function sleepUntil(ts) { return new Promise((r) => { if (ts === Infinity) return; setTimeout(r, Math.max(0, ts - nowMs())); }); }
 
 if (mode === 'record') {
   const symbol = args[1] || 'BTCUSDT';
   const outdir = args[2] || './data';
   const minutes = args[3] ? parseInt(args[3], 10) : null;
+  const market = args[4] || 'spot'; // spot | futures（fstream/fapi，永续 USDC 录制用）
   if (minutes !== null && (isNaN(minutes) || minutes < 0)) {
     console.error(`invalid minutes arg '${args[3]}': must be a non-negative integer`);
     process.exit(1);
   }
+  if (market !== 'spot' && market !== 'futures') {
+    console.error(`invalid market '${market}': must be spot or futures`);
+    process.exit(1);
+  }
   process.on('SIGINT', () => { console.log('interrupted, exiting'); process.exit(0); });
-  record(symbol, outdir, minutes).catch((e) => { console.error('record error:', e); process.exit(1); });
+  record(symbol, outdir, minutes, market).catch((e) => { console.error('record error:', e); process.exit(1); });
 } else {
-  console.error('usage: node scripts/data_recorder.mjs record <SYMBOL> <outdir> [minutes]');
+  console.error('usage: node scripts/data_recorder.mjs record <SYMBOL> <outdir> [minutes] [spot|futures]');
+  console.error('       futures 例：node scripts/data_recorder.mjs record BTCUSDC ./data_fut 0 futures');
   console.error('       (stats 用 Rust 端: cargo run --example data_recorder -- stats <files...>)');
   process.exit(1);
 }
