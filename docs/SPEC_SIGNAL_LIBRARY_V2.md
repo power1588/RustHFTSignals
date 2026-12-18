@@ -409,3 +409,14 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 其余 5 个保留为因子待 AWS 多日复验（论文域是跨合约 60 日 z 分数 5min+ bar，与单日网格不同域）；2h 标签受单日趋势支配仅方向性参考
 - signal_eval_demo 支持 SIGNAL_EVAL_HORIZONS 环境变量（长 horizon 评估解锁）
 - 证据：docs/quality_reports/2026-12-18_c_signals_verdict.txt、*_24h_BTCUSDT.md、*_long_horizon.md
+
+---
+
+## 附：C3 多重检验校正（2026-12-18）
+
+- 方法：Romano-Wolf max-stat，null = 标签循环平移（offset≥2h，破坏信号-标签对齐、保留标签自相关与跨检验相关结构），B=500，单步保守版
+- 家族临界值 **10.26**（naive 1.96 的 5.2 倍）；naive |t|>1.96 共 47 个 → 校正后存活 **42 个**
+- 幸存者全部是簿失衡族（microprice_gated/offset/queue_race/top_imbalance/composite/obi_l5，t 171~234）——**T8「单源集中」结论经正式多重检验校正后依然成立**（不是假阳性家族）
+- 被裁 5 个 = 边缘信号（vpin/hawkes/taker 族部分 horizon）
+- 方法学记录（诚实）：首版「联合重采样」不构成 null——真实预测力（t≈233）被保留进临界值（239→0 幸存的假结论），已废弃并写入报告；正确做法是 null 施加（标签平移）
+- 工具：scripts/multiple_testing.py；证据：docs/quality_reports/2026-12-18_multiple_testing.md
