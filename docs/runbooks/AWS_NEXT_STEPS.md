@@ -33,21 +33,31 @@ node scripts/test_recorders.mjs                        # 期望 ALL PASS
 
 **任何一步失败**：把完整终端输出贴回飞书群，不要自行改代码。
 
-## 二、B2：启动 7 天双所实录
+## 二、B2：启动 3 天实录（仅 BTCUSDC 永续，2026-12-18 修订）
+
+**磁盘约束下的修订**（AWS 实测反馈：3 进程合计 ~16 GB/天、仅剩 56 GB；且原脚本把 168 当分钟传给了记录器）：
+- 天数改为 **3 天**、**仅 BTCUSDC 永续**（单进程 ~8-10 GB/天 → 3 天 ~30 GB，压缩后 ~5 GB）
+- 启动脚本已修分钟换算 bug（`MINUTES=DAYS*60`）
+- 用 **systemd-run** 启动（脱离 hermes-gateway cgroup）
+- 每小时 zstd 压缩保底
 
 ```bash
-bash scripts/aws_record_7d.sh 168
+cd ~/RustHFTSignals && git pull
+
+# 1. systemd-run 启动（推荐，网关重启不影响；需 sudo）
+sudo systemd-run --unit=rhs-recorder --property=Restart=on-failure \
+  bash -c 'cd ~/RustHFTSignals && FOREGROUND=1 bash scripts/aws_record_7d.sh 3'
+systemctl status rhs-recorder --no-pager | head -8
+
+# 2. 磁盘保底 cron（每小时第 7 分压缩已关闭的整点文件，zstd 缺省 gzip）
+( crontab -l 2>/dev/null | grep -v hourly_compress; \
+  echo '7 * * * * cd ~/RustHFTSignals && bash scripts/hourly_compress.sh >> logs/compress.log 2>&1' ) | crontab -
+
+# 3. 观察日志（journalctl 或直接 tail）
+journalctl -u rhs-recorder -f --no-pager | head -20
 ```
 
-拉起 3 个进程：
-1. **BTCUSDC 永续**（fstream：bookTicker/depth20/diff/aggTrade/**markPrice@1s** + 60s OI 轮询 + REST 深度引导）
-2. **ETHUSDC 永续**（同上）
-3. **OKX BTC-USDT-SWAP**（trades + books5，lead-lag 参照）
-
-**启动成功的标志**（15 秒后脚本自动打印）：
-- 三份日志都有 `connected`
-- BTC/ETH 日志有 `[bootstrap] REST depth snapshot written`
-- 逐分钟出现 `[t=..s] N lines (.../s ... MB)` 进度行
+**启动成功标志**：`[rotate] writing data_usdc_fut/BTCUSDC_<hour>.jsonl`、`connected`、`[bootstrap] REST depth snapshot written`、逐分钟 `[t=..s] N lines` 进度行。
 
 ### 日常监控（每天一次，5 分钟）
 
@@ -119,10 +129,10 @@ EOF
 
 ## 四、B4：裁决（1 小时）
 
-**判定规则**（grill 已锁，写入 spec）：
+**判定规则**（3 天样本修订版——统计功效下调，窗口相应调整）：
 - 费后净期望 **≥ +0.7bp/fill** → 继续推进（进入实时化 spec）
-- **≤ +0.3bp/fill** → 终止 maker v2 方向，归档报告
-- **灰区（0.3~0.7）** → 续录 7 天（14 天终判）
+- **≤ +0.3bp/fill** → 续录至 7 天复验，仍 ≤0.3 才终止（3 天单日数的教训）
+- **灰区（0.3~0.7）** → 必须续录至 7 天（14 天仅在 7 天仍灰区时启用）
 
 裁决结果整理：把第三步的输出 + 判定贴回飞书群，由 3 号爱马仕（本机）出正式裁决文档并同步云文档/spec。
 

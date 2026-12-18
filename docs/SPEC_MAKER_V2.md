@@ -81,3 +81,11 @@
 5. **B3 准备完成项**：jsonl_to_npz 已天然兼容 futures 载荷（fstream 的 E/U/u/b/a/pu 与 spot 同构；markPrice/OI 行自动跳过）；calibrate_tick_lot.py 实测 BTCUSDC perp = tick 0.1 / lot 0.001；hft-runner tick/lot 已参数化（第 15/16 参数）
 
 执行状态：C1/C2 因子已实现并入库（207/207 测试）；C3 多重检验校正脚本待下一批。
+
+## B2 修订（2026-12-18，AWS 实测反馈）
+
+- 修正 aws_record_7d.sh 分钟换算 bug（168 被当分钟 → 2.8h 即退；现 MINUTES=DAYS*60）
+- 磁盘约束（56GB 余量 / 3 进程 16GB/天）：改为 **3 天、仅 BTCUSDC 永续**（~10GB/天）
+- systemd-run 启动（rhs-recorder 单元，脱离 hermes-gateway cgroup）
+- 每小时 zstd 压缩保底（hourly_compress.sh + cron，跳过 70 分钟内活跃文件）
+- B4 裁决窗口随样本缩短调整：3 天初判（≥0.7 继续），≤0.3 与灰区均续录至 7 天复验，14 天仅 7 天仍灰区时启用
