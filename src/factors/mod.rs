@@ -60,6 +60,12 @@ pub mod hawkes;
 // A2（SPEC_MAKER_V2）：网格级 VPIN（事件级动态桶实现见 vpin.rs）
 pub mod vpin_grid;
 
+// C1（Aperiodic 论文精炼）：成交游程失衡
+pub mod trade_run;
+
+// C2（Aperiodic 论文精炼）：簿时间平均反号变体（慢 EMA）
+pub mod book_slow_ema;
+
 // 重新导出主要类型
 pub use ofi::OrderFlowImbalanceCalculator;
 pub use corrected_ofi::CorrectedOFICalculator;
@@ -90,3 +96,5 @@ pub use passive_withdrawal::NetPassiveWithdrawal;
 pub use composite::{CompositeAlpha, GatedMicroPrice};
 pub use hawkes::HawkesFlowImbalance;
 pub use vpin_grid::VpinFlow;
+pub use trade_run::TradeRunImbalance;
+pub use book_slow_ema::BookSlowEma;

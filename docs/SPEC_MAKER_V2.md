@@ -69,3 +69,15 @@
 | B4 | kill criteria 评估与裁决 | AWS/本地 | B3 | 裁决文档（云文档 + spec 追加） |
 
 并行度：A1-A4 全并行；A5 在 A2 后；B 线用户侧按 runbook 走。
+
+---
+
+## Grill 第二轮决议（2026-12-18，全按推荐）
+
+1. **Q1/Q2**：B2 尚未启动 → 录制器已加 fapi 流（markPrice@1s + 60s OI 轮询），东京启动前完成，避免补录
+2. **Q3**：C1（成交游程失衡）+ C2（簿慢 EMA 反号变体）+ C3（多重检验校正）批准；C4（Kyle λ 等）**砍**，等 C1-C3 与 B 线出结果再议
+3. **Q4**：B4 裁决窗口 = **7 天初判 + 条件性 14 天终判**（7 天数据若距 kill 线 ±0.2bp 外直接裁决；灰区续录 7 天终判）
+4. **Q5**：本地优先级 = B3 准备 > C 票（关键路径原则）
+5. **B3 准备完成项**：jsonl_to_npz 已天然兼容 futures 载荷（fstream 的 E/U/u/b/a/pu 与 spot 同构；markPrice/OI 行自动跳过）；calibrate_tick_lot.py 实测 BTCUSDC perp = tick 0.1 / lot 0.001；hft-runner tick/lot 已参数化（第 15/16 参数）
+
+执行状态：C1/C2 因子已实现并入库（207/207 测试）；C3 多重检验校正脚本待下一批。

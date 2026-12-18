@@ -48,6 +48,10 @@ fn main() {
     // A5 门控文件（maker v2）：{"ts":ms,"side":-1|0|1,"w":0|1|2,"pull":0|1}
     // side=只允许该侧报价（流方向门控）；w=额外 tick 宽度（VPIN）；pull=撤单冷却（大单回避）
     let gate_file: Option<String> = args.get(14).cloned().filter(|s| !s.is_empty() && s != "none" && s != "-");
+    // B3 准备：合约 tick/lot（默认 BTC 现货 0.01/0.00001；USDC 永续用 0.1/0.001，
+    // 由 scripts/calibrate_tick_lot.py 从 aggTrades 推断）
+    let tick: f64 = args.get(15).and_then(|v| v.parse().ok()).unwrap_or(0.01);
+    let lot: f64 = args.get(16).and_then(|v| v.parse().ok()).unwrap_or(0.00001);
 
     println!(
         "hft-runner: gate={} qty={} max_pos={} maker={} taker={}{}",
@@ -143,6 +147,7 @@ fn main() {
     let queue_model = ProbQueueModel::new(PowerProbQueueFunc3::new(3.0));
 
     let snap2 = snap.clone();
+    let (tick_c, lot_c) = (tick, lot); // 闭包捕获（Copy）
     let mut hbt = Backtest::builder()
         .add_asset(
             L2AssetBuilder::new()
@@ -153,7 +158,7 @@ fn main() {
                 .exchange(ExchangeKind::NoPartialFillExchange)
                 .queue_model(queue_model)
                 .depth(move || {
-                    let mut depth = HashMapMarketDepth::new(0.01, 0.00001);
+                    let mut depth = HashMapMarketDepth::new(tick_c, lot_c);
                     depth.apply_snapshot(&read_npz_file(&snap2, "data").unwrap());
                     depth
                 })
@@ -250,12 +255,12 @@ fn main() {
                 desired = 0; // 流方向门控：净流强单边时只允许逆流侧
             }
             // 目标报价：touch 外扩 g_width tick
-            let (want_px_buy, want_px_sell) = (bid - g_width as f64 * 0.01, ask + g_width as f64 * 0.01);
+            let (want_px_buy, want_px_sell) = (bid - g_width as f64 * tick, ask + g_width as f64 * tick);
             if working_id != 0 {
                 // 翻向/冷却 → 撤；目标价离开工作价 ≥1 tick → 改价
                 let flip = desired != working_side;
                 let want_px = if working_side == 1 { want_px_buy } else { want_px_sell };
-                let off = (want_px - working_price).abs() >= 0.01;
+                let off = (want_px - working_price).abs() >= tick;
                 if flip {
                     let _ = hbt.cancel(0, working_id, false);
                     working_id = 0;

@@ -73,17 +73,35 @@ async function fetchRestSnapshot(writer, symbol, market) {
   }
 }
 
+async function fetchOoi(writer, symbol) {
+  // 持仓量轮询（futures）：写 {"openInterest":..,"symbol":..,"time":..}
+  const restBase = process.env.BINANCE_REST_BASE || DEFAULT_REST_BASE_FUT;
+  const url = `${restBase}/fapi/v1/openInterest?symbol=${symbol}`;
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const oi = await resp.json();
+    if (!oi.openInterest) throw new Error('malformed OI payload');
+    writer.writeLine(Date.now(), `${symbol.toLowerCase()}@openInterest`, JSON.stringify(oi));
+  } catch (e) {
+    console.error(`[${Date.now()}] OI poll failed: ${e.message}`);
+  }
+}
+
 async function record(symbol, outdir, minutes, market = 'spot') {
   const wsBase = process.env.BINANCE_WS_BASE ||
     (market === 'futures' ? DEFAULT_WS_BASE_FUT : DEFAULT_WS_BASE_SPOT);
   const sym = symbol.toLowerCase();
-  const streams = `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade`;
+  // futures 额外订阅 markPrice@1s（含资金费率/指数价 → C5 基差族原料）
+  const streams = market === 'futures'
+    ? `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade/${sym}@markPrice@1s`
+    : `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade`;
   const url = `${wsBase}/stream?streams=${streams}`;
   const writer = new RotatingWriter(outdir, symbol);
   const t0 = nowMs();
   const deadline = minutes ? t0 + minutes * 60_000 : Infinity;
   const counts = {};
-  let lastFlush = nowMs(), lastReport = nowMs(), backoff = 10000;
+  let lastFlush = nowMs(), lastReport = nowMs(), lastOiPoll = 0, backoff = 10000;
 
   console.log(`recording ${streams} (${market}) -> ${outdir}/${symbol}_HOUR.jsonl`);
   console.log(`endpoint: ${url}`);
@@ -109,6 +127,11 @@ async function record(symbol, outdir, minutes, market = 'spot') {
         if (nowMs() >= deadline) { try { ws.close(1000); } catch {} res(); }
         if (nowMs() - lastFlush > 5000) { fs.fsyncSync(writer.fd); lastFlush = nowMs(); }
         if (nowMs() - lastReport > 30000) { report(counts, writer, t0); lastReport = nowMs(); }
+        // futures：60s 轮询 OI（持仓量，C5 信号原料）写为 <sym>@openInterest 行
+        if (market === 'futures' && nowMs() - lastOiPoll > 60_000) {
+          lastOiPoll = nowMs();
+          fetchOoi(writer, symbol).catch(() => {});
+        }
       };
     });
     console.log(`[${nowMs()}] connected`);
