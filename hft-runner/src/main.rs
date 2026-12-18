@@ -45,6 +45,9 @@ fn main() {
     // 享受 maker 费率；排队成交由 ProbQueueModel 模拟）
     let exec_mode: String = args.get(13).cloned().unwrap_or_else(|| "taker".to_string());
     let maker_exec = exec_mode == "maker";
+    // A5 门控文件（maker v2）：{"ts":ms,"side":-1|0|1,"w":0|1|2,"pull":0|1}
+    // side=只允许该侧报价（流方向门控）；w=额外 tick 宽度（VPIN）；pull=撤单冷却（大单回避）
+    let gate_file: Option<String> = args.get(14).cloned().filter(|s| !s.is_empty() && s != "none" && s != "-");
 
     println!(
         "hft-runner: gate={} qty={} max_pos={} maker={} taker={}{}",
@@ -107,6 +110,32 @@ fn main() {
     }
     let mut reg_idx = 0usize;
     let mut cur_regime: i8 = 0;
+
+    // maker v2 门控状态（变化点序列）
+    let mut gates: Vec<(i64, i8, u32, bool)> = Vec::new(); // (ts_ns, side, width, pull)
+    if let Some(f) = &gate_file {
+        for line in std::fs::read_to_string(f).expect("read gate file").lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let ts: i64 = line.split("\"ts\":").nth(1).and_then(|s| s.split([',', '}']).next())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or_else(|| panic!("bad gate line: {}", line));
+            let side: i8 = line.split("\"side\":").nth(1).and_then(|s| s.split([',', '}']).next())
+                .and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            let w: u32 = line.split("\"w\":").nth(1).and_then(|s| s.split([',', '}']).next())
+                .and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+            let pull: bool = line.split("\"pull\":").nth(1).and_then(|s| s.split(['}', ',']).next())
+                .and_then(|s| s.trim().parse::<u8>().ok()).map(|v| v != 0).unwrap_or(false);
+            gates.push((ts * 1_000_000, side, w, pull));
+        }
+        println!("loaded {} gate changes", gates.len());
+    }
+    let mut gate_idx = 0usize;
+    let mut g_side: i8 = 0;
+    let mut g_width: u32 = 0;
+    let mut g_pull: bool = false;
 
     // BTCUSDT 现货：tick 0.01，lot 0.00001；订单时延常量模型（10ms 进场 + 10ms 响应）
     let latency_model = ConstantLatency::new(10_000_000, 10_000_000);
@@ -199,46 +228,60 @@ fn main() {
             qty
         };
         if maker_exec {
-            // ── maker 执行（T6）─ 信号触发挂最优价限价单，排队成交 ──
-            // 期望方向：信号 edge + 仓位上限
-            let desired: i8 = if edge >= gate && position < max_pos {
+            // ── maker v2 执行 ─ 信号触发挂限价单 + 门控（流方向/宽度/撤单冷却）+ post-only ──
+            // 推进门控状态
+            while gate_idx < gates.len() && gates[gate_idx].0 <= now_ns {
+                g_side = gates[gate_idx].1;
+                g_width = gates[gate_idx].2;
+                g_pull = gates[gate_idx].3;
+                gate_idx += 1;
+            }
+            // 期望方向：信号 edge + 仓位上限 + 门控（pull 全撤；side 只放行该侧）
+            let mut desired: i8 = if edge >= gate && position < max_pos {
                 1
             } else if edge <= -gate && position > -max_pos {
                 -1
             } else {
                 0
             };
+            if g_pull {
+                desired = 0; // 大单密度冷却：全撤
+            } else if desired != 0 && g_side != 0 && desired != g_side {
+                desired = 0; // 流方向门控：净流强单边时只允许逆流侧
+            }
+            // 目标报价：touch 外扩 g_width tick
+            let (want_px_buy, want_px_sell) = (bid - g_width as f64 * 0.01, ask + g_width as f64 * 0.01);
             if working_id != 0 {
-                // 翻向 → 撤；报价离开 touch ≥1 tick → 改价回 touch
+                // 翻向/冷却 → 撤；目标价离开工作价 ≥1 tick → 改价
                 let flip = desired != working_side;
-                let off_touch = if working_side == 1 {
-                    (bid - working_price).abs() >= 0.01
-                } else {
-                    (ask - working_price).abs() >= 0.01
-                };
+                let want_px = if working_side == 1 { want_px_buy } else { want_px_sell };
+                let off = (want_px - working_price).abs() >= 0.01;
                 if flip {
                     let _ = hbt.cancel(0, working_id, false);
                     working_id = 0;
-                } else if off_touch && desired != 0 {
-                    let px = if working_side == 1 { bid } else { ask };
-                    let _ = hbt.modify(0, working_id, px, qty_t, false);
-                    working_price = px;
+                } else if off && desired != 0 {
+                    let _ = hbt.modify(0, working_id, want_px, qty_t, false);
+                    working_price = want_px;
                 }
             }
             if working_id == 0 && desired != 0 {
-                let (px, is_buy) = if desired == 1 { (bid, true) } else { (ask, false) };
-                if is_buy {
-                    hbt.submit_buy_order(0, order_id, px, qty_t, TimeInForce::GTC, OrdType::Limit, false)
-                        .unwrap();
-                } else {
-                    hbt.submit_sell_order(0, order_id, px, qty_t, TimeInForce::GTC, OrdType::Limit, false)
-                        .unwrap();
+                let (px, is_buy) = if desired == 1 { (want_px_buy, true) } else { (want_px_sell, false) };
+                // post-only 护栏：买价须 < 卖一（不吃单），卖价须 > 买一
+                let crossing = if is_buy { px >= ask } else { px <= bid };
+                if !crossing {
+                    if is_buy {
+                        hbt.submit_buy_order(0, order_id, px, qty_t, TimeInForce::GTC, OrdType::Limit, false)
+                            .unwrap();
+                    } else {
+                        hbt.submit_sell_order(0, order_id, px, qty_t, TimeInForce::GTC, OrdType::Limit, false)
+                            .unwrap();
+                    }
+                    working_id = order_id;
+                    working_side = desired;
+                    working_price = px;
+                    order_id += 1;
+                    submitted += 1;
                 }
-                working_id = order_id;
-                working_side = desired;
-                working_price = px;
-                order_id += 1;
-                submitted += 1;
             }
         } else if edge >= gate && position < max_pos {
             hbt.submit_buy_order(0, order_id, ask, qty_t, TimeInForce::GTC, OrdType::Market, false)

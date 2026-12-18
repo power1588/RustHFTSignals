@@ -18,13 +18,13 @@ NAMES = [
     "microprice_offset", "obi_l5", "taker_s", "vwap_spread", "queue_race",
     "mlofi_l5", "net_passive_z", "microprice_gated", "spread_z", "trade_intensity_z",
     "trade_sign_acf", "rv_jump_ratio", "book_update_imbalance", "composite_alpha",
-    "hawkes_flow", "top_imbalance",
+    "hawkes_flow", "vpin", "top_imbalance",
 ]
 
 TOL_FORMULA = 1e-9
 TOL_STATEFUL = float(sys.argv[2]) if len(sys.argv) > 2 else 1e-6
 STATEFUL = {"mlofi_l5", "net_passive_z", "spread_z", "trade_intensity_z",
-            "trade_sign_acf", "rv_jump_ratio", "composite_alpha", "hawkes_flow"}
+            "trade_sign_acf", "rv_jump_ratio", "composite_alpha", "hawkes_flow", "vpin"}
 
 
 class RollingStats:
@@ -79,6 +79,10 @@ def main():
     hw_k_buy = 0.0
     hw_k_sell = 0.0
     hw_last_ts = None
+    # VpinFlow 网格近似状态
+    vp_buy = 0.0
+    vp_sell = 0.0
+    vp_buckets = []
 
     n = 0
     nan_rows = 0
@@ -210,6 +214,20 @@ def main():
         hw_total = hw_k_buy + hw_k_sell
         v_hawkes = (hw_k_buy - hw_k_sell) / hw_total if hw_total >= 1e-9 else None
 
+        # vpin（VpinFlow 网格近似：短窗速率×步长入桶，5 单位/桶 × 50 桶，余量折半）
+        vp_scale = dt / 1000.0
+        vp_buy += float(d["buy_vol_s"]) * vp_scale
+        vp_sell += float(d["sell_vol_s"]) * vp_scale
+        while vp_buy + vp_sell >= 5.0:
+            vp_total = vp_buy + vp_sell
+            if vp_total > 0:
+                vp_buckets.append(abs(vp_buy - vp_sell) / vp_total)
+                if len(vp_buckets) > 50:
+                    vp_buckets.pop(0)
+            vp_buy *= 0.5
+            vp_sell *= 0.5
+        v_vpin = (sum(vp_buckets) / len(vp_buckets)) if len(vp_buckets) >= 25 else None
+
         # composite_alpha（0.30 OBI-L1 + 0.20 OBI-L5 + 0.20 micro + 0.30 taker）
         v_comp = 0.30 * v_top + 0.20 * (v_obi if v_obi is not None else 0.0) \
             + 0.20 * (max(-1.0, min(1.0, v_off)) if v_off is not None else 0.0) \
@@ -222,7 +240,7 @@ def main():
             "net_passive_z": v_passive, "microprice_gated": v_gated,
             "spread_z": v_spread, "trade_intensity_z": v_int, "trade_sign_acf": v_acf,
             "rv_jump_ratio": v_jump, "book_update_imbalance": v_upd,
-            "composite_alpha": v_comp, "hawkes_flow": v_hawkes, "top_imbalance": v_top,
+            "composite_alpha": v_comp, "hawkes_flow": v_hawkes, "vpin": v_vpin, "top_imbalance": v_top,
         }
         for name, pv in py.items():
             rv = r.get(name)
