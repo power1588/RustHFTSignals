@@ -387,3 +387,15 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 落地路径五步（VPIN 模块→markout 标注器→状态机回测→跨所 lead-lag→0/返佣市场选型）；方案未实施，增益引用外部经验常数
 - 9 个外部来源逐句引用附原文证据；云文档 OrDzdYzEjoSzc7xW0gJc3PL8nxN
 - 证据：docs/quality_reports/2026-12-16_toxic_flow_defense.md
+
+---
+
+## 附：信号库拓展规划（Aperiodic 论文精炼，2026-12-18）
+
+- 论文：Szemerey & Szulyovszky（Aperiodic 2026-12）195 指标 × 5min~20d，Romano-Wolf 校正
+- 三重互证：顶档失衡最强（t=21.4）↔ T8 单源结论；0.77bp/5min < 点差往返 0.92bp ↔ T7 天花板；净 taker 买 t=−7.5 反转 ↔ A3 逆流优
+- 新增第一梯队：成交游程失衡（本地可做）、OI/资金费率/基差（AWS fapi）、簿时间平均反号变体（本地）
+- 方法论补课：harness 加多重检验校正（既有 17×6×2=204 检验未校正，t 值膨胀 ~3 倍风险）
+- VPIN 外部佐证：论文注明厂商毒性列全空
+- 票序 C1~C6 并入 SPEC_MAKER_V2，C1-C3 本地与 AWS 等待期并行
+- 云文档 KTesdbhrBo3Ss5xV7gvcQs0tnld；证据 docs/quality_reports/2026-12-18_signal_expansion_plan.md
