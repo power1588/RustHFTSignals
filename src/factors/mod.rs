@@ -66,6 +66,9 @@ pub mod trade_run;
 // C2（Aperiodic 论文精炼）：簿时间平均反号变体（慢 EMA）
 pub mod book_slow_ema;
 
+// C4（Aperiodic 论文精炼，价格冲击组）：Kyle λ 代理 / Amihud / 大单反转 / 冲击不对称
+pub mod impact_signals;
+
 // 重新导出主要类型
 pub use ofi::OrderFlowImbalanceCalculator;
 pub use corrected_ofi::CorrectedOFICalculator;
@@ -98,3 +101,4 @@ pub use hawkes::HawkesFlowImbalance;
 pub use vpin_grid::VpinFlow;
 pub use trade_run::TradeRunImbalance;
 pub use book_slow_ema::BookSlowEma;
+pub use impact_signals::{AmihudIlliquidity, ImpactAsymmetry, KyleLambdaProxy, LargeTradeReversal};

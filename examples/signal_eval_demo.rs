@@ -8,7 +8,8 @@ use hft_data_processor::backtest::signal_eval::{
     TopImbalanceToy,
 };
 use hft_data_processor::factors::{
-    BookUpdateImbalance, CompositeAlpha, GatedMicroPrice, HawkesFlowImbalance, BookSlowEma,
+    AmihudIlliquidity, BookSlowEma, BookUpdateImbalance, CompositeAlpha, GatedMicroPrice,
+    HawkesFlowImbalance, ImpactAsymmetry, KyleLambdaProxy, LargeTradeReversal,
     MicroPriceCalculator, MultiLevelBookImbalance, MultiLevelOfi, NetPassiveWithdrawal,
     QueueRaceProbability, RealizedVolJump, SpreadStateCalculator, TakerImbalanceCalculator,
     TradeIntensityCalculator, TradeRunImbalance, TradeSignAutocorrelation, VpinFlow,
@@ -37,6 +38,15 @@ fn main() {
     println!("loaded {} events from {} files", events.len(), paths.len());
 
     let cfg = EvalConfig::default();
+    // 可选：环境变量 SIGNAL_EVAL_HORIZONS=300000,1800000（逗号分隔毫秒）
+    // ——长周期信号评估用（论文 5min+ 族）
+    let mut cfg = cfg;
+    if let Ok(h) = std::env::var("SIGNAL_EVAL_HORIZONS") {
+        let hs: Vec<i64> = h.split(',').filter_map(|v| v.parse().ok()).collect();
+        if !hs.is_empty() {
+            cfg.horizons = hs;
+        }
+    }
     let rows = hft_data_processor::backtest::signal_eval::build_grid(&events, &cfg);
     println!("grid rows: {} (step {}ms)", rows.len(), cfg.grid_step_ms);
     if rows.is_empty() {
@@ -61,6 +71,10 @@ fn main() {
         Box::new(VpinFlow::default()),
         Box::new(TradeRunImbalance::default()),
         Box::new(BookSlowEma::default()),
+        Box::new(KyleLambdaProxy::default()),
+        Box::new(AmihudIlliquidity::default()),
+        Box::new(LargeTradeReversal::default()),
+        Box::new(ImpactAsymmetry::default()),
         Box::new(GatedMicroPrice::default()),
         Box::new(CompositeAlpha::default()),
         Box::new(CompositeAlpha::gated(0.3, "composite_gated_03")),

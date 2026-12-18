@@ -399,3 +399,13 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - VPIN 外部佐证：论文注明厂商毒性列全空
 - 票序 C1~C6 并入 SPEC_MAKER_V2，C1-C3 本地与 AWS 等待期并行
 - 云文档 KTesdbhrBo3Ss5xV7gvcQs0tnld；证据 docs/quality_reports/2026-12-18_signal_expansion_plan.md
+
+---
+
+## 附：C 组信号落地与验收（2026-12-18）
+
+- 新增 6 因子：trade_run（游程失衡）、book_slow_ema（簿慢 EMA）、kyle_lambda（λ 代理 ρ）、amihud、large_trade_reversal、impact_asymmetry——212/212 测试
+- 24h 现货验收：短 horizon 全部无信号（0.48~0.53）；**book_slow_ema 长 horizon 弱复现论文「时间平均簿」发现（30min 0.552 / 2h 0.569，反超 microprice 0.521）**——唯一并入 ML 面板的新信号（horizon 互补）
+- 其余 5 个保留为因子待 AWS 多日复验（论文域是跨合约 60 日 z 分数 5min+ bar，与单日网格不同域）；2h 标签受单日趋势支配仅方向性参考
+- signal_eval_demo 支持 SIGNAL_EVAL_HORIZONS 环境变量（长 horizon 评估解锁）
+- 证据：docs/quality_reports/2026-12-18_c_signals_verdict.txt、*_24h_BTCUSDT.md、*_long_horizon.md

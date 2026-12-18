@@ -1,0 +1,31 @@
+# C1/C2/C4 新信号验收（2026-12-18，24h BTC 现货）
+
+## 短 horizon（100ms~5s）命中率
+| 信号 | 100ms | 1s | 5s | 对照 microprice_gated@5s |
+|---|---|---|---|---|
+| trade_run | 0.496 | 0.498 | 0.500 | 0.724 |
+| book_slow_ema | 0.527 | 0.526 | 0.520 | 0.724 |
+| kyle_lambda | 0.497 | 0.497 | 0.498 | 0.724 |
+| amihud | 0.497 | 0.498 | 0.499 | 0.724 |
+| large_trade_reversal | 0.498 | 0.497 | 0.495 | 0.724 |
+| impact_asymmetry | 0.494 | 0.493 | 0.489 | 0.724 |
+
+## 长 horizon（SIGNAL_EVAL_HORIZONS 环境变量，5min/30min/2h）
+| 信号 | 5min | 30min | 2h |
+|---|---|---|---|
+| trade_run | 0.495 | 0.436 | 0.520 |
+| **book_slow_ema** | 0.497 | **0.552** | **0.569** |
+| kyle_lambda | 0.483 | 0.436 | 0.347 |
+| amihud | 0.481 | 0.435 | 0.340 |
+| large_trade_reversal | 0.479 | 0.495 | 0.501 |
+| impact_asymmetry | 0.493 | 0.465 | 0.474 |
+| microprice_gated_03（对照） | 0.515 | 0.529 | 0.521 |
+
+## 裁决
+- **book_slow_ema：论文「时间平均簿」弱复现**——唯一在长 horizon 有真实内容的新信号，30min 0.552 / 2h 0.569（反超 microprice 0.521）：慢 EMA 在分钟~小时级含独立信息，与瞬时簿信号形成 horizon 互补 → 并入 ML 面板（C6）
+- 其余 5 个（trade_run/kyle/amihud/large_trade_reversal/impact_asymmetry）：本数据无信号（0.48~0.50）。非证伪论文——论文口径是跨合约 60 日 z 分数 + 5min~日级 bar，与本测试（单合约单日 250ms 网格）不同域；保留为因子（供 AWS 多日数据复验），ML 面板暂不纳入
+- 警示：2h 标签受单日下跌趋势支配（amihud 恒正却 0.34 = 标签失衡的偏斜证据），长 horizon 数字仅方向性参考
+
+## 验证
+- 212/212 单测（新因子 11 个 golden）；signal_eval_demo 支持 SIGNAL_EVAL_HORIZONS 环境变量自定义 horizon
+- 工具：src/factors/impact_signals.rs（4 因子）、trade_run.rs、book_slow_ema.rs
