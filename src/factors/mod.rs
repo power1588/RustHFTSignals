@@ -69,6 +69,9 @@ pub mod book_slow_ema;
 // C4（Aperiodic 论文精炼，价格冲击组）：Kyle λ 代理 / Amihud / 大单反转 / 冲击不对称
 pub mod impact_signals;
 
+// C5（SPEC_MAKER_V2）：永续衍生品因子骨架（OI/基差/资金费/强平流）
+pub mod deriv_signals;
+
 // 重新导出主要类型
 pub use ofi::OrderFlowImbalanceCalculator;
 pub use corrected_ofi::CorrectedOFICalculator;
@@ -102,3 +105,4 @@ pub use vpin_grid::VpinFlow;
 pub use trade_run::TradeRunImbalance;
 pub use book_slow_ema::BookSlowEma;
 pub use impact_signals::{AmihudIlliquidity, ImpactAsymmetry, KyleLambdaProxy, LargeTradeReversal};
+pub use deriv_signals::{BasisTracker, FundingZ, LiqFlow, OiTracker};
