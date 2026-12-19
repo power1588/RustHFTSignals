@@ -144,11 +144,11 @@ python3 scripts/fetch_metrics.py BTCUSDC 2026-11-01 2026-12-17
 
 ## 📚 文档索引
 
-- `docs/SPEC_SIGNAL_LIBRARY_V2.md` — 主 spec（信号库研究全史，24 个验收附录）
+- `docs/SPEC_SIGNAL_LIBRARY_V2.md` — 主 spec（信号库研究全史，25 个验收附录）
 - `docs/SPEC_MAKER_V2.md` — 当前阶段 spec（两线推进 + grill 决议）
 - `docs/adr/0001-usdc-perp-market.md` — 市场与 kill criteria 决策记录
 - `docs/runbooks/AWS_SETUP.md` / `AWS_NEXT_STEPS.md` — AWS 录制与回测操作手册
-- `docs/quality_reports/` — 40+ 份验收报告（全部可重放）
+- `docs/quality_reports/` — 37 份验收报告（全部可重放）
 
 ## 🛠️ 技术栈
 
