@@ -116,7 +116,7 @@ fn main() {
     let mut cur_regime: i8 = 0;
 
     // maker v2 门控状态（变化点序列）
-    let mut gates: Vec<(i64, i8, u32, bool)> = Vec::new(); // (ts_ns, side, width, pull)
+    let mut gates: Vec<(i64, i8, u32, bool, f64)> = Vec::new(); // (ts_ns, side, width, pull, consensus)
     if let Some(f) = &gate_file {
         for line in std::fs::read_to_string(f).expect("read gate file").lines() {
             let line = line.trim();
@@ -132,7 +132,9 @@ fn main() {
                 .and_then(|s| s.trim().parse().ok()).unwrap_or(0);
             let pull: bool = line.split("\"pull\":").nth(1).and_then(|s| s.split(['}', ',']).next())
                 .and_then(|s| s.trim().parse::<u8>().ok()).map(|v| v != 0).unwrap_or(false);
-            gates.push((ts * 1_000_000, side, w, pull));
+            let cons: f64 = line.split("\"cons\":").nth(1).and_then(|s| s.split(['}', ',']).next())
+                .and_then(|s| s.trim().parse().ok()).unwrap_or(0.0);
+            gates.push((ts * 1_000_000, side, w, pull, cons));
         }
         println!("loaded {} gate changes", gates.len());
     }
@@ -140,6 +142,8 @@ fn main() {
     let mut g_side: i8 = 0;
     let mut g_width: u32 = 0;
     let mut g_pull: bool = false;
+    let mut g_cons: f64 = 0.0;
+    let mut cons_vetoes: u64 = 0;
 
     // BTCUSDT 现货：tick 0.01，lot 0.00001；订单时延常量模型（10ms 进场 + 10ms 响应）
     let latency_model = ConstantLatency::new(10_000_000, 10_000_000);
@@ -239,6 +243,7 @@ fn main() {
                 g_side = gates[gate_idx].1;
                 g_width = gates[gate_idx].2;
                 g_pull = gates[gate_idx].3;
+                g_cons = gates[gate_idx].4;
                 gate_idx += 1;
             }
             // 期望方向：信号 edge + 仓位上限 + 门控（pull 全撤；side 只放行该侧）
@@ -253,6 +258,11 @@ fn main() {
                 desired = 0; // 大单密度冷却：全撤
             } else if desired != 0 && g_side != 0 && desired != g_side {
                 desired = 0; // 流方向门控：净流强单边时只允许逆流侧
+            }
+            // T12 第二层门控：通道一致度强反向 → 弃权（反向桶 −21pp 的防护）
+            if desired != 0 && g_cons * (desired as f64) <= -0.34 {
+                desired = 0;
+                cons_vetoes += 1;
             }
             // 目标报价：touch 外扩 g_width tick
             let (want_px_buy, want_px_sell) = (bid - g_width as f64 * tick, ask + g_width as f64 * tick);
@@ -330,7 +340,7 @@ fn main() {
     std::fs::create_dir_all(&output).expect("create output dir");
     recorder.to_csv("microprice_taker".to_string(), &output).unwrap();
     println!(
-        "done: submitted={} final_position={} -> {}/microprice_taker0.csv",
-        submitted, position, output
+        "done: submitted={} cons_vetoes={} final_position={} -> {}/microprice_taker0.csv",
+        submitted, cons_vetoes, position, output
     );
 }

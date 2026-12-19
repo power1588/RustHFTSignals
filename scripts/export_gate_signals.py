@@ -25,22 +25,32 @@ BIG_MULT = 5.0           # 大单倍数（>5×滚动中位）
 
 def main():
     panel_p, out_p = sys.argv[1], sys.argv[2]
-    ts, buy_s, sell_s, vpin = [], [], [], []
+    ts, buy_s, sell_s, vpin, mid = [], [], [], [], []
+    book_ch = {k: [] for k in ["microprice_offset", "obi_l5", "top_imbalance", "book_slow_ema", "book_update_imbalance"]}
+    flow_ch = {k: [] for k in ["taker_s", "hawkes_flow", "mlofi_l5", "net_passive_z", "trade_run", "trade_sign_acf"]}
     with open(panel_p) as f:
         for line in f:
             d = json.loads(line)
             ts.append(d["ts"])
             buy_s.append(float(d["buy_vol_s"]))
             sell_s.append(float(d["sell_vol_s"]))
+            mid.append(d["mid"])
             sig = dict(zip(
                 ["microprice_offset", "obi_l5", "taker_s", "vwap_spread", "queue_race",
                  "mlofi_l5", "net_passive_z", "microprice_gated", "spread_z", "trade_intensity_z",
                  "trade_sign_acf", "rv_jump_ratio", "book_update_imbalance", "composite_alpha",
                  "hawkes_flow", "vpin", "top_imbalance"], d["rust"]))
             vpin.append(sig["vpin"])
+            for k in book_ch:
+                v = sig.get(k)
+                book_ch[k].append(0.0 if v is None else v)
+            for k in flow_ch:
+                v = sig.get(k)
+                flow_ch[k].append(0.0 if v is None else v)
     ts = np.array(ts, np.int64)
     buy_s = np.array(buy_s)
     sell_s = np.array(sell_s)
+    mid = np.array(mid)
     vpin = np.array([0.0 if v is None else v for v in vpin])
     n = len(ts)
 
@@ -66,15 +76,24 @@ def main():
     p75_v = np.quantile(vpin[vpin > 0], 0.75) if (vpin > 0).any() else 1.0
     w = np.where(vpin > p75_v, 2, np.where(vpin > med_v, 1, 0)).astype(int)
 
+    # T12 一致度（第二层门控）：簿/流/动量三通道证词均值，量化到 1/6 步（控制变化点数）
+    book_t = sum(np.sign(v) for v in book_ch.values()) / len(book_ch)
+    flow_t = sum(np.sign(v) for v in flow_ch.values()) / len(flow_ch)
+    r1 = np.zeros(n)
+    r1[4:] = (mid[4:] - mid[:-4]) / mid[:-4]
+    mom_t = np.sign(r1)
+    cons = (book_t + flow_t + mom_t) / 3.0
+    cons_q = np.round(cons * 6) / 6  # 量化 1/6
+
     # 变化点输出
     with open(out_p, "w") as out:
         prev = None
         for i in range(n):
-            cur = (int(side[i]), int(w[i]), int(pull[i]))
+            cur = (int(side[i]), int(w[i]), int(pull[i]), float(cons_q[i]))
             if cur != prev:
-                out.write(json.dumps({"ts": int(ts[i]), "side": cur[0], "w": cur[1], "pull": cur[2]}) + "\n")
+                out.write(json.dumps({"ts": int(ts[i]), "side": cur[0], "w": cur[1], "pull": cur[2], "cons": cur[3]}) + "\n")
                 prev = cur
-    print(f"gate written: {out_p} | side≠0 {100 * (side != 0).mean():.1f}% | pull {100 * pull.mean():.1f}% | w>0 {100 * (w > 0).mean():.1f}%")
+    print(f"gate written: {out_p} | side≠0 {100 * (side != 0).mean():.1f}% | pull {100 * pull.mean():.1f}% | w>0 {100 * (w > 0).mean():.1f}% | 强反向一致(|cons|≥0.34) {100 * (np.abs(cons_q) >= 0.34).mean():.1f}%")
 
 
 if __name__ == "__main__":
