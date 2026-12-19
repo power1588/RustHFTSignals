@@ -420,3 +420,13 @@ P2-6（MLOFI）与 P2-7（净撤单 z）的地基就绪。
 - 被裁 5 个 = 边缘信号（vpin/hawkes/taker 族部分 horizon）
 - 方法学记录（诚实）：首版「联合重采样」不构成 null——真实预测力（t≈233）被保留进临界值（239→0 幸存的假结论），已废弃并写入报告；正确做法是 null 施加（标签平移）
 - 工具：scripts/multiple_testing.py；证据：docs/quality_reports/2026-12-18_multiple_testing.md
+
+---
+
+## 附：C5 前置——费率与基差本地历史分析（2026-12-18）
+
+- 数据可得性矩阵：fundingRate（月度）✅ / markPriceKlines 1m ✅ / klines ✅ / raw trades ✅ / bookDepth(1s) ✅；OI 历史 ❌、强平历史 ❌（AWS 录制补）
+- 结构：费率 91.1% 为正、均值 0.0049%/8h（日化 0.015%）；基差(mark−last) 中位 0.2bp、AR(1) ρ=0.02 近白噪声
+- 预测力（单合约简化口径）：费率 t=+0.09/−0.19、基差 t=−0.26/+1.81——均无（与论文「费率非最强列、OI 才是幸存者」一致）
+- **B3 口径修正**：LinearAsset 不模拟资金费 → B4 净期望需补 funding carry（平均净敞口 × 0.015%/日，净空头有利）
+- 工具 scripts/funding_analysis.py；数据 data_perp/（gitignore）
