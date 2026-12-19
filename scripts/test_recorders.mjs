@@ -77,7 +77,7 @@ function check(name, cond, detail = '') {
   const streams = new Set(lines.map((l) => l.stream));
   check('binance mock: 有输出', lines.length >= 50, `${lines.length} 行`);
   check('binance mock: schema（recvTs+stream+data）', lines.every((l) => Number.isFinite(l.recvTs) && typeof l.stream === 'string' && l.data && typeof l.data === 'object'));
-  check('binance mock: 三类 stream 均出现', ['btcusdc@bookTicker', 'btcusdc@aggTrade', 'btcusdc@depth20@100ms'].every((s) => streams.has(s)), [...streams].join(','));
+  check('binance mock: 四类 stream 均出现（含强平流）', ['btcusdc@bookTicker', 'btcusdc@aggTrade', 'btcusdc@depth20@100ms', '!forceOrder@arr'].every((s) => streams.has(s)), [...streams].join(','));
   check('binance mock: futures 参数被接受', out.includes('(futures)'), '');
   // REST bootstrap 走 mock（404）应优雅降级不崩溃
   check('binance mock: REST 失败优雅降级', out.includes('REST bootstrap failed') || !out.includes('error:'), '');

@@ -92,9 +92,10 @@ async function record(symbol, outdir, minutes, market = 'spot') {
   const wsBase = process.env.BINANCE_WS_BASE ||
     (market === 'futures' ? DEFAULT_WS_BASE_FUT : DEFAULT_WS_BASE_SPOT);
   const sym = symbol.toLowerCase();
-  // futures 额外订阅 markPrice@1s（含资金费率/指数价 → C5 基差族原料）
+  // futures 订阅集：四流 + markPrice@1s（资金费率/指数价 → C5 基差族原料）
+  // + !forceOrder@arr（全市场强平流 → 爆仓数据，毒流防御第一手段的原料）
   const streams = market === 'futures'
-    ? `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade/${sym}@markPrice@1s`
+    ? `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade/${sym}@markPrice@1s/!forceOrder@arr`
     : `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade`;
   const url = `${wsBase}/stream?streams=${streams}`;
   const writer = new RotatingWriter(outdir, symbol);

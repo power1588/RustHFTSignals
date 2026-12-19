@@ -64,6 +64,7 @@ function binanceMsg(i) {
   const p = price.toFixed(1);
   if (i % 3 === 0) return { stream: 'btcusdc@bookTicker', data: { u: 100 + i, s: 'BTCUSDC', b: (price - 0.05).toFixed(2), B: '2.00', a: (price + 0.05).toFixed(2), A: '3.00' } };
   if (i % 3 === 1) return { stream: 'btcusdc@aggTrade', data: { e: 'aggTrade', E: Date.now(), s: 'BTCUSDC', p, q: '0.010', T: Date.now(), m: i % 2 === 0 } };
+  if (i % 15 === 2) return { stream: '!forceOrder@arr', data: { e: 'forceOrder', E: Date.now(), o: { s: 'BTCUSDC', S: 'SELL', o: 'LIMIT', f: 'IOC', q: '0.050', p: '0', ap: p, X: 'FILLED', l: '0.050', z: '0.050', T: Date.now() } } };
   return { stream: 'btcusdc@depth20@100ms', data: { lastUpdateId: 500 + i, bids: [[(price - 0.1).toFixed(2), '1.5'], [(price - 0.2).toFixed(2), '2.0']], asks: [[(price + 0.1).toFixed(2), '1.2'], [(price + 0.2).toFixed(2), '1.8']] } };
 }
 function okxMsg(i) {

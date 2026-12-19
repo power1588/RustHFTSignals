@@ -35,7 +35,7 @@ node scripts/test_recorders.mjs                        # 期望 ALL PASS
 
 ## 二、B2：启动 3 天实录（仅 BTCUSDC 永续，2026-12-18 修订）
 
-**磁盘约束下的修订**（AWS 实测反馈：3 进程合计 ~16 GB/天、仅剩 56 GB；且原脚本把 168 当分钟传给了记录器）：
+**磁盘约束下的修订**（AWS 实测反馈：3 进程合计 ~16 GB/天、仅剩 56 GB；且原脚本把 168 当分钟传给了记录器）。**2026-12-18 补**：futures 订阅集新增 `!forceOrder@arr`（全市场强平流，爆仓数据）——若录制已启动，重启一次即可带上（已录数据保留，按小时追加）：
 - 天数改为 **3 天**、**仅 BTCUSDC 永续**（单进程 ~8-10 GB/天 → 3 天 ~30 GB，压缩后 ~5 GB）
 - 启动脚本已修分钟换算 bug（`MINUTES=DAYS*60`）
 - 用 **systemd-run** 启动（脱离 hermes-gateway cgroup）
