@@ -62,25 +62,45 @@ function check(name, cond, detail = '') {
   if (!cond) failed++;
 }
 
-// ── 测试 1：Binance 模式（含 futures 参数路径，指向 mock） ──
+// ── 测试 1：Binance futures 双路由（public/market 各一条连接，2026-12 路由拆分） ──
 {
-  const port = 18771;
+  const portPub = 18771, portMkt = 18773;
   const outdir = '/tmp/mock_rec_binance';
   fs.rmSync(outdir, { recursive: true, force: true });
-  const mock = await runMock(port, 'binance', 60);
+  const mockPub = await runMock(portPub, 'binance-public', 60);
+  const mockMkt = await runMock(portMkt, 'binance-market', 60);
   const out = await runRecorder('scripts/data_recorder.mjs',
-    { BINANCE_WS_BASE: `ws://127.0.0.1:${port}`, BINANCE_REST_BASE: `http://127.0.0.1:${port}` },
+    { BINANCE_WS_BASE: `ws://127.0.0.1:${portPub}`, BINANCE_WS_BASE_PUBLIC: `ws://127.0.0.1:${portPub}`, BINANCE_WS_BASE_MARKET: `ws://127.0.0.1:${portMkt}`, BINANCE_REST_BASE: `http://127.0.0.1:${portPub}` },
     ['record', 'BTCUSDC', outdir, '0', 'futures'], 9000);
-  mock.kill();
+  mockPub.kill(); mockMkt.kill();
   const ok = wait(outdir);
   const lines = ok ? readJsonl(outdir, 'BTCUSDC') : [];
   const streams = new Set(lines.map((l) => l.stream));
   check('binance mock: 有输出', lines.length >= 50, `${lines.length} 行`);
   check('binance mock: schema（recvTs+stream+data）', lines.every((l) => Number.isFinite(l.recvTs) && typeof l.stream === 'string' && l.data && typeof l.data === 'object'));
-  check('binance mock: 四类 stream 均出现（含强平流）', ['btcusdc@bookTicker', 'btcusdc@aggTrade', 'btcusdc@depth20@100ms', '!forceOrder@arr'].every((s) => streams.has(s)), [...streams].join(','));
-  check('binance mock: futures 参数被接受', out.includes('(futures)'), '');
+  check('binance mock: 六类 stream 均出现（双路由全流）', ['btcusdc@bookTicker', 'btcusdc@aggTrade', 'btcusdc@depth20@100ms', 'btcusdc@depth@100ms', 'btcusdc@markPrice@1s', '!forceOrder@arr'].every((s) => streams.has(s)), [...streams].join(','));
+  check('binance mock: futures 参数被接受', out.includes('futures'), '');
+  check('binance mock: 双路由 endpoint 已打印', out.includes('/public/stream') && out.includes('/market/stream'), '');
   // REST bootstrap 走 mock（404）应优雅降级不崩溃
   check('binance mock: REST 失败优雅降级', out.includes('REST bootstrap failed') || !out.includes('error:'), '');
+}
+
+// ── 测试 1b：BINANCE_WS_ROUTES=legacy 回退开关（单连接全流） ──
+{
+  const port = 18774;
+  const outdir = '/tmp/mock_rec_binance_legacy';
+  fs.rmSync(outdir, { recursive: true, force: true });
+  const mock = await runMock(port, 'binance', 60);
+  const out = await runRecorder('scripts/data_recorder.mjs',
+    { BINANCE_WS_ROUTES: 'legacy', BINANCE_WS_BASE: `ws://127.0.0.1:${port}`, BINANCE_REST_BASE: `http://127.0.0.1:${port}` },
+    ['record', 'BTCUSDC', outdir, '0', 'futures'], 9000);
+  mock.kill();
+  const ok = wait(outdir);
+  const lines = ok ? readJsonl(outdir, 'BTCUSDC') : [];
+  const streams = new Set(lines.map((l) => l.stream));
+  check('legacy: 有输出', lines.length >= 50, `${lines.length} 行`);
+  check('legacy: 单连接 URL（无路由路径）', out.includes('/stream?streams=') && !out.includes('/public/stream'), '');
+  check('legacy: 四类 stream 均出现', ['btcusdc@bookTicker', 'btcusdc@aggTrade', 'btcusdc@depth20@100ms', '!forceOrder@arr'].every((s) => streams.has(s)), [...streams].join(','));
 }
 
 // ── 测试 2：OKX 模式 ──

@@ -92,57 +92,76 @@ async function record(symbol, outdir, minutes, market = 'spot') {
   const wsBase = process.env.BINANCE_WS_BASE ||
     (market === 'futures' ? DEFAULT_WS_BASE_FUT : DEFAULT_WS_BASE_SPOT);
   const sym = symbol.toLowerCase();
-  // futures 订阅集：四流 + markPrice@1s（资金费率/指数价 → C5 基差族原料）
-  // + !forceOrder@arr（全市场强平流 → 爆仓数据，毒流防御第一手段的原料）
-  const streams = market === 'futures'
-    ? `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade/${sym}@markPrice@1s/!forceOrder@arr`
-    : `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade`;
-  const url = `${wsBase}/stream?streams=${streams}`;
+  // 2026-12 官方路由拆分（Important WebSocket Change Notice — Base URL Split & Migration，
+  // last modified 2026-12-18）：/public = bookTicker、!bookTicker、@depth、@depth<levels>；
+  // /market = aggTrade、markPrice、kline、!forceOrder@arr；/private。
+  // 未路由连接只推 public 流（旧 URL 2026-04-23 下线）→ futures 必须按流量类型开两条路由连接。
+  // BINANCE_WS_ROUTES=legacy 保留旧单连接行为（回退开关）。
+  const dual = market === 'futures' && process.env.BINANCE_WS_ROUTES !== 'legacy';
+  const routes = dual ? [
+    { name: 'public', streams: `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms`,
+      base: process.env.BINANCE_WS_BASE_PUBLIC || wsBase, snapshot: true },
+    { name: 'market', streams: `${sym}@aggTrade/${sym}@markPrice@1s/!forceOrder@arr`,
+      base: process.env.BINANCE_WS_BASE_MARKET || wsBase, snapshot: false },
+  ] : [{
+    name: 'legacy',
+    streams: market === 'futures'
+      ? `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade/${sym}@markPrice@1s/!forceOrder@arr`
+      : `${sym}@bookTicker/${sym}@depth20@100ms/${sym}@depth@100ms/${sym}@aggTrade`,
+    base: wsBase, snapshot: true,
+  }];
+
   const writer = new RotatingWriter(outdir, symbol);
   const t0 = nowMs();
   const deadline = minutes ? t0 + minutes * 60_000 : Infinity;
   const counts = {};
-  let lastFlush = nowMs(), lastReport = nowMs(), lastOiPoll = 0, backoff = 10000;
+  let lastFlush = nowMs(), lastReport = nowMs(), lastOiPoll = 0;
 
-  console.log(`recording ${streams} (${market}) -> ${outdir}/${symbol}_HOUR.jsonl`);
-  console.log(`endpoint: ${url}`);
+  const urls = routes.map(r => `${r.base}${r.name === 'legacy' ? '' : '/' + r.name}/stream?streams=${r.streams}`);
+  console.log(`recording (${market}${dual ? ' dual-route public+market' : ' single'}) -> ${outdir}/${symbol}_HOUR.jsonl`);
+  urls.forEach(u => console.log(`endpoint: ${u}`));
 
-  while (nowMs() < deadline) {
-    let ws;
-    try {
-      ws = new WebSocket(url);
-    } catch (e) {
-      console.error(`[${nowMs()}] ws construct error: ${e.message}`);
-      await sleep(backoff); backoff = Math.min(backoff * 2, 30000); continue;
+  async function runRoute(route, url) {
+    let backoff = 10000;
+    while (nowMs() < deadline) {
+      let ws;
+      try {
+        ws = new WebSocket(url);
+      } catch (e) {
+        console.error(`[${nowMs()}] [${route.name}] ws construct error: ${e.message}`);
+        await sleep(backoff); backoff = Math.min(backoff * 2, 30000); continue;
+      }
+      const closed = new Promise((res) => { ws.onclose = () => res(); ws.onerror = () => {}; });
+      const stopped = new Promise((res) => {
+        ws.onmessage = (e) => {
+          const ts = nowMs();
+          let m;
+          try { m = JSON.parse(e.data); } catch { return; }
+          if (m && m.stream && m.data) {
+            writer.writeLine(ts, m.stream, JSON.stringify(m.data));
+            counts[m.stream] = (counts[m.stream] || 0) + 1;
+          }
+          if (nowMs() >= deadline) { try { ws.close(1000); } catch {} res(); }
+          if (nowMs() - lastFlush > 5000) { fs.fsyncSync(writer.fd); lastFlush = nowMs(); }
+          if (nowMs() - lastReport > 30000) { report(counts, writer, t0); lastReport = nowMs(); }
+          // futures：60s 轮询 OI（两条连接共享节流，写为 <sym>@openInterest 行）
+          if (market === 'futures' && nowMs() - lastOiPoll > 60_000) {
+            lastOiPoll = nowMs();
+            fetchOoi(writer, symbol).catch(() => {});
+          }
+        };
+      });
+      console.log(`[${nowMs()}] [${route.name}] connected`);
+      if (route.snapshot) await fetchRestSnapshot(writer, symbol, market);
+      await Promise.race([closed, stopped, sleepUntil(deadline)]);
+      try { ws.close(); } catch {}
+      if (nowMs() >= deadline) break;
+      console.log(`[${nowMs()}] [${route.name}] reconnecting in ${backoff}ms (recorded ${writer.lines} lines, ${(writer.bytes / 1e6).toFixed(1)} MB)`);
+      await sleep(backoff); backoff = Math.min(backoff * 2, 60000);
     }
-    const closed = new Promise((res) => { ws.onclose = () => res(); ws.onerror = () => {}; });
-    const stopped = new Promise((res) => {
-      ws.onmessage = (e) => {
-        const ts = nowMs();
-        let m;
-        try { m = JSON.parse(e.data); } catch { return; }
-        if (m && m.stream && m.data) {
-          writer.writeLine(ts, m.stream, JSON.stringify(m.data));
-          counts[m.stream] = (counts[m.stream] || 0) + 1;
-        }
-        if (nowMs() >= deadline) { try { ws.close(1000); } catch {} res(); }
-        if (nowMs() - lastFlush > 5000) { fs.fsyncSync(writer.fd); lastFlush = nowMs(); }
-        if (nowMs() - lastReport > 30000) { report(counts, writer, t0); lastReport = nowMs(); }
-        // futures：60s 轮询 OI（持仓量，C5 信号原料）写为 <sym>@openInterest 行
-        if (market === 'futures' && nowMs() - lastOiPoll > 60_000) {
-          lastOiPoll = nowMs();
-          fetchOoi(writer, symbol).catch(() => {});
-        }
-      };
-    });
-    console.log(`[${nowMs()}] connected`);
-    await fetchRestSnapshot(writer, symbol, market);
-    await Promise.race([closed, stopped, sleepUntil(deadline)]);
-    try { ws.close(); } catch {}
-    if (nowMs() >= deadline) break;
-    console.log(`[${nowMs()}] reconnecting in ${backoff}ms (recorded ${writer.lines} lines, ${(writer.bytes / 1e6).toFixed(1)} MB)`);
-    await sleep(backoff); backoff = Math.min(backoff * 2, 60000);
   }
+
+  await Promise.all(routes.map((r, i) => runRoute(r, urls[i])));
   writer.close();
   report(counts, writer, t0);
   console.log(`done: ${writer.lines} lines, ${(writer.bytes / 1e6).toFixed(1)} MB -> ${outdir}/`);

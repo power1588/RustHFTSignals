@@ -59,9 +59,26 @@ function parseFrames(buf) {
 }
 
 let price = 97000;
+function markPriceFrame(p) {
+  return { stream: 'btcusdc@markPrice@1s', data: { e: 'markPriceUpdate', E: Date.now(), s: 'BTCUSDC', p, i: (price - 0.2).toFixed(1), r: '0.00010', T: Date.now() + 28800000 } };
+}
 function binanceMsg(i) {
   price += (i % 2 ? 1 : -1) * 0.5;
   const p = price.toFixed(1);
+  // 路由模式（binance-public / binance-market / legacy binance）
+  const route = mode.startsWith('binance-') ? mode.slice('binance-'.length) : 'legacy';
+  if (route === 'public') {
+    if (i % 10 === 5) return { stream: 'btcusdc@depth@100ms', data: { U: 400 + i, u: 500 + i, b: [[(price - 0.1).toFixed(2), '1.5']], a: [[(price + 0.1).toFixed(2), '1.2']] } };
+    if (i % 3 === 0) return { stream: 'btcusdc@bookTicker', data: { u: 100 + i, s: 'BTCUSDC', b: (price - 0.05).toFixed(2), B: '2.00', a: (price + 0.05).toFixed(2), A: '3.00' } };
+    return { stream: 'btcusdc@depth20@100ms', data: { lastUpdateId: 500 + i, bids: [[(price - 0.1).toFixed(2), '1.5'], [(price - 0.2).toFixed(2), '2.0']], asks: [[(price + 0.1).toFixed(2), '1.2'], [(price + 0.2).toFixed(2), '1.8']] } };
+  }
+  if (route === 'market') {
+    if (i % 20 === 19) return markPriceFrame(p);
+    if (i % 15 === 2) return { stream: '!forceOrder@arr', data: { e: 'forceOrder', E: Date.now(), o: { s: 'BTCUSDC', S: 'SELL', o: 'LIMIT', f: 'IOC', q: '0.050', p: '0', ap: p, X: 'FILLED', l: '0.050', z: '0.050', T: Date.now() } } };
+    return { stream: 'btcusdc@aggTrade', data: { e: 'aggTrade', E: Date.now(), s: 'BTCUSDC', p, q: '0.010', T: Date.now(), m: i % 2 === 0 } };
+  }
+  // legacy：全流单连接
+  if (i % 20 === 19) return markPriceFrame(p);
   if (i % 3 === 0) return { stream: 'btcusdc@bookTicker', data: { u: 100 + i, s: 'BTCUSDC', b: (price - 0.05).toFixed(2), B: '2.00', a: (price + 0.05).toFixed(2), A: '3.00' } };
   if (i % 3 === 1) return { stream: 'btcusdc@aggTrade', data: { e: 'aggTrade', E: Date.now(), s: 'BTCUSDC', p, q: '0.010', T: Date.now(), m: i % 2 === 0 } };
   if (i % 15 === 2) return { stream: '!forceOrder@arr', data: { e: 'forceOrder', E: Date.now(), o: { s: 'BTCUSDC', S: 'SELL', o: 'LIMIT', f: 'IOC', q: '0.050', p: '0', ap: p, X: 'FILLED', l: '0.050', z: '0.050', T: Date.now() } } };
@@ -101,7 +118,7 @@ server.on('upgrade', (req, socket) => {
     for (let i = 0; i < nMsgs; i++) {
       if (mode === 'okx' && !subscribed) { await sleep(100); i--; continue; }
       if (socket.destroyed) return;
-      socket.write(frame(JSON.stringify(mode === 'binance' ? binanceMsg(i) : okxMsg(i))));
+      socket.write(frame(JSON.stringify(mode === 'okx' ? okxMsg(i) : binanceMsg(i))));
       sent++;
       await sleep(100);
     }
